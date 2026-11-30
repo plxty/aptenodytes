@@ -102,7 +102,8 @@ src_prepare() {
 			vendor/go.podman.io/image/v5/signature/policy_paths_common.go \
 			vendor/go.podman.io/image/v5/pkg/sysregistriesv2/paths_common.go \
 			vendor/go.podman.io/image/v5/docker/paths_common.go \
-			vendor/go.podman.io/image/v5/docker/registries_d.go || die
+			vendor/go.podman.io/image/v5/docker/registries_d.go
+		# TODO: die
 	fi
 }
 

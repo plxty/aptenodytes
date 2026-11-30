@@ -120,6 +120,9 @@ class CargoVendor(Vendor):
         call(
             [
                 "pycargoebuild",
+                "-o",
+                "/dev/null",
+                "-f",
                 "-c",
                 "--crate-tarball-path",
                 artifact,
