@@ -1,5 +1,6 @@
 { nativePackage }:
 {
+  systemd = nativePackage { name = "systemd"; };
   ppp = nativePackage {
     name = "ppp";
     executables.pppd = "/usr/sbin/pppd";

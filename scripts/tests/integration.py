@@ -33,6 +33,11 @@ def main():
         "--repo", type=Path, default=Path(__file__).resolve().parents[2]
     )
     parser.add_argument("--store-root", default="/nix/store")
+    parser.add_argument(
+        "--allow-extra",
+        action="store_true",
+        help="Permit additional declared files/services in a combined artifact.",
+    )
     args = parser.parse_args()
 
     def physical(path):
@@ -54,9 +59,13 @@ def main():
     peer_name = "etc/ppp/peers/ppp-wan"
     unit_name = "etc/systemd/system/pppd@ppp-wan.service"
     enablement = "etc/systemd/system/multi-user.target.wants/pppd@ppp-wan.service"
-    assert set(manifest["files"]) == {peer_name, unit_name}
-    assert manifest["links"] == {enablement: "../pppd@ppp-wan.service"}
-    assert set(manifest["services"]) == {"pppd@ppp-wan.service"}
+    assert {peer_name, unit_name} <= set(manifest["files"])
+    assert manifest["links"][enablement] == "../pppd@ppp-wan.service"
+    assert "pppd@ppp-wan.service" in manifest["services"]
+    if not args.allow_extra:
+        assert set(manifest["files"]) == {peer_name, unit_name}
+        assert set(manifest["links"]) == {enablement}
+        assert set(manifest["services"]) == {"pppd@ppp-wan.service"}
     expected = {**manifest["files"], **manifest["links"]}
     for name, target in expected.items():
         assert os.readlink(artifact / name) == target, name

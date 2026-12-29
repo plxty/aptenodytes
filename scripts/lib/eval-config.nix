@@ -11,6 +11,7 @@ let
       (nixpkgs + "/nixos/modules/misc/assertions.nix")
       ../modules/system-base.nix
       ../modules/pppd.nix
+      ../modules/networkd.nix
     ] ++ modules;
   };
   failed = builtins.filter (item: !item.assertion) evaluated.config.assertions;
