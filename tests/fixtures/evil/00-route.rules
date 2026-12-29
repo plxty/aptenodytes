@@ -1,0 +1,89 @@
+table inet mss-clamping {
+    chain forward {
+        type filter hook forward priority filter; policy accept;
+        tcp flags syn tcp option maxseg size set rt mtu
+    }
+
+}
+
+table inet proxy {
+    set proxy-set {
+        typeof ip daddr
+        flags interval
+        auto-merge
+        elements = { 198.18.0.0/15 }
+    }
+    chain prerouting {
+        type filter hook prerouting priority mangle;
+        ip daddr @proxy-set meta l4proto { tcp, udp } mark set 0xfeedc1a5 \
+            tproxy ip to 127.0.0.1:7892 counter
+    }
+
+}
+
+table inet firewall {
+    chain rpfilter {
+        type filter hook prerouting priority mangle + 10; policy drop;
+        meta nfproto ipv4 udp sport . udp dport { 67 . 68, 68 . 67 } accept
+        fib saddr . mark . iif oif exists accept
+
+        meta mark 0xfeedc1a5 accept
+    }
+
+    chain input {
+        type filter hook input priority filter; policy drop;
+        iifname { "lo" } accept
+
+        iifname { "br-lan" } accept
+        ct state vmap {
+            invalid : drop,
+            established : accept,
+            related : accept,
+            new : jump input-allow,
+            untracked : jump input-allow,
+        }
+        tcp flags syn / fin,syn,rst,ack log level info prefix "[nftables] refused: "
+
+    }
+
+    chain input-allow {
+        meta mark 0xfeedc1a5 accept
+        icmp type echo-request accept
+        icmpv6 type != { nd-redirect, 139 } accept
+        ip6 daddr fe80::/64 udp dport 546 accept
+
+    }
+
+}
+
+table ip nat {
+    chain pre {
+        type nat hook prerouting priority dstnat;
+    }
+
+    chain post {
+        type nat hook postrouting priority srcnat;
+        iifname { "br-lan" } oifname "ppp-wan" masquerade
+    }
+
+    chain out {
+        type nat hook output priority mangle;
+    }
+
+}
+
+table ip6 nat {
+    chain pre {
+        type nat hook prerouting priority dstnat;
+    }
+
+    chain post {
+        type nat hook postrouting priority srcnat;
+        iifname { "br-lan" } oifname "ppp-wan" masquerade
+    }
+
+    chain out {
+        type nat hook output priority mangle;
+    }
+
+}

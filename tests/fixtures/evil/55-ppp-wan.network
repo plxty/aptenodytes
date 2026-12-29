@@ -1,0 +1,14 @@
+[Match]
+Name=ppp-wan
+
+[Network]
+LinkLocalAddressing=ipv6
+DHCP=ipv6
+DefaultRouteOnDevice=yes
+KeepConfiguration=static
+
+[DHCPv6]
+PrefixDelegationHint=::/64
+UseDNS=no
+UseHostname=no
+WithoutRA=solicit

@@ -3,6 +3,7 @@
     ./dnsmasq.nix
     ./networkd.nix
     ./nftables.nix
+    ./portage.nix
     ./pppd.nix
     ./sysctl.nix
   ];

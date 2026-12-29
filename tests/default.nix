@@ -2,30 +2,37 @@
 let
   inherit (evil) lib pkgs;
   inherit (evil.config.system.build) etc toplevel;
+  withPortage = evil.extendModules {
+    modules = [ { portage.enable = true; } ];
+  };
   withoutSwitch = evil.extendModules {
     modules = [ { system.switch.enable = false; } ];
   };
 
-  # Keep the isolated generator comparisons as checks, not deployable systems.
+  # Test the network modules independently as well as in the complete host.
   names = [ "dnsmasq" "networkd" "nftables" "pppd" "sysctl" ];
   components = lib.genAttrs names (name: {
     imports = [ ../profiles/iglu/evil ];
     disabledModules = map (other: ../profiles/iglu/evil + "/${other}.nix") (lib.remove name names);
   });
   compare = name: target: tree: pkgs.runCommand "aptenodytes-${name}-check" { } ''
-    /usr/bin/python3 -B ${./..}/tests/integration.py \
+    /usr/bin/python3 -B ${./.}/integration.py \
       --target ${lib.escapeShellArg target} --artifact ${tree}
     mkdir -p "$out"
   '';
   checkComponent = name: component:
-    let
-      configuration = api.gentooSystem { inherit pkgs; modules = [ component ]; };
-      target = if name == "pppd" then "pppoe" else name;
-    in
-    lib.nameValuePair "evil-${name}" (compare "evil-${name}" target configuration.config.system.build.etc);
+    let configuration = api.gentooSystem { inherit pkgs; modules = [ component ]; };
+    in lib.nameValuePair "evil-${name}" (compare "evil-${name}" name configuration.config.system.build.etc);
 in
 lib.mapAttrs' checkComponent components // {
   evil = compare "evil" "*" etc;
+  evil-portage = pkgs.runCommand "aptenodytes-evil-portage-check" { } ''
+    test ! -e ${etc}/etc/portage
+    source ${../profiles/triplet/linux/uefi/x86-64-v3/make.defaults}
+    /usr/bin/python3 -B ${./portage-config.py} \
+      ${withPortage.config.system.build.etc}/etc/portage ${../sys-apps/portage/files} "$GENTOO_BINHOST"
+    mkdir "$out"
+  '';
   evil-toplevel = pkgs.runCommand "aptenodytes-evil-toplevel-check" { } ''
     test "$(cat ${toplevel}/system)" = ${pkgs.system}
     test "$(readlink ${toplevel}/etc)" = ${etc}/etc

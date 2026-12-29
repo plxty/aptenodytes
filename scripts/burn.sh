@@ -139,6 +139,8 @@ if "$SWITCH"; then
 	# Validate destinations before the burn. Recompute pending updates after
 	# emerge, which may have created its own ._cfg files.
 	"${SWITCH_CMD[@]}" check >/dev/null
+elif [[ -f ../profiles/iglu/$IGLU_ID/default.nix ]]; then
+	echo "!!! Portage alone no longer installs $IGLU_ID network configuration. Use --switch or run --switch-only afterwards." >&2
 fi
 
 # for many users:

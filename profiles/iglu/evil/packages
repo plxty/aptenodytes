@@ -1,7 +1,8 @@
-# IGLU_NETWORK
-*net-dialup/ppp:ridgeni
-*net-dns/dnsmasq:ridgeni
-*net-firewall/nftables:ridgeni
+# Boot and native network services; Nix supplies the router configuration.
+*sys-apps/systemd:ridgeni
+*net-dialup/ppp:0
+*net-dns/dnsmasq:0
+*net-firewall/nftables:0
 *net-proxy/mihomo:ridgeni
 
 # oldnix

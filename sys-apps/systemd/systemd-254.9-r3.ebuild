@@ -1,6 +1,5 @@
 EAPI="8"
 
-# for escript:
 inherit dirty-deeds systemd
 
 # the systemd (and other packages) has been blocked by some deps, so a non-zero
@@ -10,7 +9,7 @@ eval "$(pkg_profile)"
 # TODO: virtual/resolver?
 KEYWORDS="amd64"
 IUSE="+resolved"
-BDEPEND="dev-lang/python"
+BDEPEND="resolved? ( sys-devel/gettext )"
 RDEPEND+=" !sys-apps/systemd-p"
 S="${T}"
 
@@ -24,14 +23,8 @@ pkg_pretend() {
 src_prepare() {
 	default
 
-	# split it
-	escript gen-network.py networkd networkd
-
-	# make sysctl managed by systemd for now, FIXME: procps-p?
-	escript gen-network.py sysctl sysctl
-
 	if use resolved; then
-		IGLU_DOMAIN="$(edomain)" envsubst <"${FILESDIR}/resolv.conf" >resolv.conf
+		IGLU_DOMAIN="${IGLU_ID#*.}" envsubst <"${FILESDIR}/resolv.conf" >resolv.conf || die
 	else
 		echo "disable systemd-resolved.service" >91-systemd-resolved.preset
 	fi
@@ -43,14 +36,6 @@ src_install() {
 	# wierd machine-id match to against the "gentoo", which isn't hex.
 	insinto /efi/loader
 	doins "${FILESDIR}/loader.conf"
-
-	insinto /usr/lib/systemd/network
-	doins networkd/*
-
-	insinto /etc/sysctl.d
-	if test -e sysctl/*; then
-		doins sysctl/*
-	fi
 
 	if use resolved; then
 		insinto /etc

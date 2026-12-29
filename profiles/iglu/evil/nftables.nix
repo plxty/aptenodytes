@@ -17,6 +17,11 @@ let
   '';
 in
 {
+  environment.etc."systemd/system-preset/03-nftables.preset".text = ''
+    disable nftables-store.service
+    enable nftables-load.service
+  '';
+
   networking.nftables = {
     enable = true;
     ruleset = ''

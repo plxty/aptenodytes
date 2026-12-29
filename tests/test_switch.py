@@ -228,7 +228,8 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual((etc / "._cfg0001_router.conf").read_text(), "from Nix\n")
 
     def test_plain_burn_does_not_require_nix(self):
-        self.burn("--yes")
+        result = self.burn("--yes")
+        self.assertIn("--switch-only", result.stderr)
         self.assertNotIn("nix", self.log.read_text())
         self.assertIn("emerge -uND @world", self.log.read_text())
 

@@ -1,0 +1,11 @@
+plugin pppoe.so
+ifname ppp-wan
+nic-eth3
+file /etc/ppp/keys/ppp-wan
+persist
+maxfail 0
+holdoff 10
++ipv6 ipv6cp-use-ipaddr
+defaultroute
+usepeerdns
+noipdefault

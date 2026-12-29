@@ -3,11 +3,11 @@
 import argparse
 import json
 import os
-import subprocess
-import tempfile
 from collections import defaultdict
 from pathlib import Path
 
+# Captured from the last Gentoo network profile before retiring its ebuilds.
+FIXTURES = Path(__file__).parent / "fixtures/evil"
 UNIT_DIR = "etc/systemd/system/"
 VENDOR_DIR = "/usr/lib/systemd/system/"
 
@@ -15,30 +15,8 @@ VENDOR_DIR = "/usr/lib/systemd/system/"
 def parser(description):
     result = argparse.ArgumentParser(description=description)
     result.add_argument("--artifact", required=True)
-    result.add_argument(
-        "--repo", type=Path, default=Path(__file__).resolve().parents[1]
-    )
     result.add_argument("--store-root", default="/nix/store")
     return result
-
-
-def baseline(repo, target):
-    """Generate a reference in a temporary directory, never the live tree."""
-    with tempfile.TemporaryDirectory() as temp:
-        subprocess.run(
-            [
-                "/usr/bin/bash",
-                "-c",
-                'set -ea; source "$1"; exec /usr/bin/python3 "$2" "$3" "$4"',
-                "baseline",
-                repo / "profiles/iglu/evil/make.defaults",
-                repo / "scripts/gen-network.py",
-                target,
-                temp,
-            ],
-            check=True,
-        )
-        return {file.name: file.read_bytes() for file in Path(temp).iterdir()}
 
 
 def ini(text):

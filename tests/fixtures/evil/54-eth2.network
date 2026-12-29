@@ -1,0 +1,10 @@
+[Match]
+Name=eth2
+
+[Link]
+RequiredForOnline=enslaved
+
+[Network]
+LinkLocalAddressing=no
+DHCP=no
+Bridge=br-lan

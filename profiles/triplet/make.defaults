@@ -10,9 +10,5 @@ CONFIG_PROTECT_MASK="
 	/etc/portage/repos.conf/aptenodytes.conf
 	/etc/fstab
 	/etc/resolv.conf
-	/etc/dnsmasq.conf
 	/etc/mihomo
-	/etc/ppp/peers
-	/etc/ppp/ip-link
-	/etc/nftables.rules.d
 "

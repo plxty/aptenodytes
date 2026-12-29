@@ -1,4 +1,4 @@
-"""Compare an evil configuration tree with gen-network.py without activation."""
+"""Verify the evil configuration against the original Gentoo network files."""
 
 import os
 import shlex
@@ -6,40 +6,37 @@ import subprocess
 from collections import defaultdict
 from pathlib import Path
 
-from artifact import UNIT_DIR, VENDOR_DIR, Artifact, baseline, ini, parser
+from artifact import FIXTURES, UNIT_DIR, VENDOR_DIR, Artifact, ini, parser
 from networkd import check_networkd
 
-# The remaining targets each own one file and a native service drop-in.
+# Router configuration files and their native service drop-ins.
 CONFIGS = {
     "sysctl": ("etc/sysctl.d/00-router.conf", "systemd-sysctl.service"),
     "dnsmasq": ("etc/dnsmasq.conf", "dnsmasq.service"),
     "nftables": ("etc/nftables.rules.d/00-route.rules", "nftables-load.service"),
 }
-TARGETS = ["pppoe", "networkd", *CONFIGS]
 
 
-def check_pppd(artifact, repo, reference, standalone):
+def check_pppd(artifact, standalone):
     peer_name = "etc/ppp/peers/ppp-wan"
     service = "pppd@ppp-wan.service"
     unit_name = UNIT_DIR + service
     enablement = UNIT_DIR + "multi-user.target.wants/" + service
     assert artifact.links[enablement] == "../" + service
     assert service in artifact.manifest["services"]
+    preset = "etc/systemd/system-preset/01-pppd.preset"
+    assert artifact.text(preset) == f"enable {service}\n"
     if standalone:
-        assert set(artifact.files) == {peer_name, unit_name}
+        assert set(artifact.files) == {peer_name, unit_name, preset}
         assert set(artifact.links) == {enablement}
         assert set(artifact.manifest["services"]) == {service}
 
     peer = artifact.physical(artifact.files[peer_name])
-    assert peer.read_bytes() == reference
+    assert peer.read_bytes() == (FIXTURES / "ppp-wan").read_bytes()
     assert "file /etc/ppp/keys/ppp-wan\n" in peer.read_text()
     unit_text = artifact.text(unit_name)
     unit = ini(unit_text)
-    old_unit = ini(
-        (repo / "net-dialup/ppp/files/pppd@.service")
-        .read_text()
-        .replace("%i", "ppp-wan")
-    )
+    old_unit = ini((FIXTURES / "pppd@.service").read_text().replace("%i", "ppp-wan"))
     trigger = unit["Unit"][0].pop("X-Restart-Triggers")[0]
     assert artifact.physical(trigger).read_text() == artifact.files[peer_name]
     helper = unit["Service"][0].pop("ExecStartPre")[0]
@@ -66,10 +63,10 @@ def dnsmasq_settings(text):
     return settings
 
 
-def check_config(artifact, target, reference, standalone):
+def check_config(artifact, target, standalone):
     file, service = CONFIGS[target]
     actual = artifact.text(file)
-    expected = reference.decode()
+    expected = (FIXTURES / Path(file).name).read_text()
     if target == "dnsmasq":
         assert dnsmasq_settings(actual) == dnsmasq_settings(expected), actual
     elif target == "nftables":
@@ -105,40 +102,44 @@ def check_config(artifact, target, reference, standalone):
         assert link not in artifact.names  # Native static unit.
     else:
         assert artifact.links[link] == VENDOR_DIR + service
+    expected_files = {file, dropin}
+    if target == "dnsmasq":
+        preset = "etc/systemd/system-preset/02-dnsmasq.preset"
+        assert artifact.text(preset) == "enable dnsmasq.service\n"
+        assert artifact.text("etc/resolv.conf").splitlines()[1:] == [
+            "nameserver 127.0.0.1",
+            "options edns0 trust-ad",
+            "search xas.is",
+        ]
+        expected_files.update({preset, "etc/resolv.conf"})
+    elif target == "nftables":
+        preset = "etc/systemd/system-preset/03-nftables.preset"
+        assert artifact.text(preset) == (
+            "disable nftables-store.service\nenable nftables-load.service\n"
+        )
+        expected_files.add(preset)
     if standalone:
-        assert set(artifact.files) == {file, dropin}
+        assert set(artifact.files) == expected_files
         assert set(artifact.links) == (set() if target == "sysctl" else {link})
         assert set(artifact.manifest["services"]) == {service}
-    print(f"PASS: {file} matches gen-network.py; native {service} and trigger")
+    print(f"PASS: {file} matches Gentoo; native {service} and trigger")
 
 
 def main():
     cli = parser(__doc__)
-    cli.add_argument("--target", choices=["*", *TARGETS], default="*")
     cli.add_argument(
-        "--allow-extra", action="store_true", help="Allow other components in the tree."
+        "--target", choices=["*", "pppd", "networkd", *CONFIGS], default="*"
     )
     args = cli.parse_args()
     artifact = Artifact(args)
-    target = args.target
-    combined = target == "*"
-    standalone = not (combined or args.allow_extra)
-    if combined:
-        targets = subprocess.check_output(
-            ["/usr/bin/python3", args.repo / "scripts/gen-network.py", "--list"],
-            text=True,
-        ).splitlines()
-        assert targets == sorted(TARGETS), targets
-    reference = baseline(args.repo, target)
-    if combined or target == "pppoe":
-        check_pppd(artifact, args.repo, reference.pop("ppp-wan"), standalone)
-    for name, (file, _) in CONFIGS.items():
-        if combined or target == name:
-            check_config(artifact, name, reference.pop(Path(file).name), standalone)
-    if combined or target == "networkd":
-        check_networkd(artifact, reference)
-    else:
-        assert not reference, reference.keys()
+    standalone = args.target != "*"
+    if args.target in ("*", "pppd"):
+        check_pppd(artifact, standalone)
+    for name in CONFIGS:
+        if args.target in ("*", name):
+            check_config(artifact, name, standalone)
+    if args.target in ("*", "networkd"):
+        check_networkd(artifact)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 import shlex
 from pathlib import Path
 
-from artifact import UNIT_DIR, VENDOR_DIR, Artifact, baseline, ini, parser
+from artifact import FIXTURES, UNIT_DIR, VENDOR_DIR, Artifact, ini, parser
 
 NETWORK_DIR = "usr/lib/systemd/network/"
 NETWORK_FILES = {
@@ -91,7 +91,7 @@ def check_routes(configs):
     )
 
 
-def check_networkd(artifact, reference):
+def check_networkd(artifact):
     manifest = artifact.manifest
     files, links, expected = artifact.files, artifact.links, artifact.names
     assert not any(
@@ -105,14 +105,11 @@ def check_networkd(artifact, reference):
         "networkd configuration must be manifest files"
     )
     configs = {name: ini(artifact.text(NETWORK_DIR + name)) for name in NETWORK_FILES}
-    assert reference.keys() == NETWORK_FILES
     for name, config in configs.items():
-        old = ini(reference[name].decode())
+        old = ini((FIXTURES / name).read_text())
         assert config == old, (name, config, old)
     check_routes(configs)
-    print(
-        "PASS: all 11 networkd files match gen-network.py (4 link, 1 netdev, 6 network)"
-    )
+    print("PASS: all 11 networkd files match the Gentoo profile")
     print("PASS: loopback local routes/fwmark rule and WAN/LAN DHCPv6 prefix behavior")
 
     vendor_units = manifest["vendorUnits"]
@@ -205,4 +202,4 @@ def check_networkd(artifact, reference):
 
 if __name__ == "__main__":
     args = parser(__doc__).parse_args()
-    check_networkd(Artifact(args), baseline(args.repo, "networkd"))
+    check_networkd(Artifact(args))

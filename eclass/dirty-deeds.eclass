@@ -34,18 +34,6 @@ if [[ -z ${_DIRTY_DEEDS_ECLASS:-} ]]; then
 		fi
 	}
 
-	escript() {
-		local script_dir="${PORTAGE_CONFIGROOT}/var/db/repos/aptenodytes/scripts"
-		local exe="${1}"
-		shift 1
-
-		"${script_dir}/${exe}" "${@}" || die
-	}
-
-	edomain() {
-		echo "${IGLU_ID}" | awk -F. -v OFS=. '{$1=""; print substr($0,2)}'
-	}
-
 	userinsinto() {
 		export __E_USERINSDESTTREE="${1}"
 	}
@@ -89,22 +77,6 @@ if [[ -z ${_DIRTY_DEEDS_ECLASS:-} ]]; then
 			diropts
 			insopts
 		done
-	}
-
-	# copy of systemd_enable_service, add ability with template:
-	systemd_enable_service_template() {
-		debug-print-function ${FUNCNAME} "$@"
-
-		[[ ${#} -eq 3 ]] || die "Synopsis: systemd_enable_service_template target service template"
-
-		local target=${1}
-		local service=${2}
-		local template=${3}
-		local ud=$(_systemd_unprefix systemd_get_systemunitdir)
-		local destname=${service##*/}
-
-		dodir "${ud}"/"${target}".wants &&
-			dosym ../"${template}" "${ud}"/"${target}".wants/"${destname}"
 	}
 
 	dirty-deeds_src_prepare() {

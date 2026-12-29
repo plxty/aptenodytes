@@ -4,6 +4,16 @@ let
   inherit (router) lan gateway wan dhcpRange proxy;
 in
 {
+  environment.etc."resolv.conf".text = ''
+    # @see sys-apps/systemd/files/resolv.conf
+    nameserver 127.0.0.1
+    options edns0 trust-ad
+    search ${domain}
+  '';
+  environment.etc."systemd/system-preset/02-dnsmasq.preset".text = ''
+    enable dnsmasq.service
+  '';
+
   services.dnsmasq = {
     enable = true;
     settings = {

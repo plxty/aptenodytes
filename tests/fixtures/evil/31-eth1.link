@@ -1,0 +1,6 @@
+[Match]
+MACAddress=58:47:ca:76:f8:27
+
+[Link]
+MACAddressPolicy=persistent
+Name=eth1
