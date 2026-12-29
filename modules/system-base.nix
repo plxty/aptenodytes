@@ -1,4 +1,4 @@
-# Shared configuration interfaces for PPP, networkd and upstream unit rendering.
+# Shared configuration interfaces for native files and upstream unit rendering.
 # No NixOS package installation, boot, users, or activation modules are loaded.
 { config, lib, pkgs, utils, ... }:
 let

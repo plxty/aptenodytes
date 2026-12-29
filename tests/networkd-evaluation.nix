@@ -1,10 +1,7 @@
-{ api, pkgs }:
+{ lib, pkgs, evil, succeeds, system }:
 let
-  lib = pkgs.lib;
-  succeeds = value: (builtins.tryEval (builtins.deepSeq value true)).success;
-  system = modules: api.mkSystem { inherit pkgs modules; };
-  example = system [ ../examples/networkd.nix ];
-  router = system [ ../examples/router.nix ];
+  networkd = system [ evil.networkd ];
+  router = system (builtins.attrValues evil);
   enabled = { systemd.network.enable = true; };
   masked = system [ enabled { systemd.network.wait-online.enable = false; } ];
   linkOnly = system [{
@@ -18,7 +15,7 @@ let
   } ];
   replacement = pkgs.writeText "replacement-network" "[Match]\nName=replacement\n";
   customTrigger = pkgs.writeText "custom-trigger" "changed";
-  overridden = system [ ../examples/networkd.nix {
+  overridden = system [ evil.networkd {
     environment.etc."systemd/network/50-lo.network".source = lib.mkForce replacement;
     systemd.services.systemd-networkd.reloadTriggers = [ customTrigger ];
   } ];
@@ -30,29 +27,29 @@ let
     };
   } ];
   networkFiles = lib.filterAttrs (name: _: lib.hasPrefix "usr/lib/systemd/network/" name)
-    example.manifest.files;
+    networkd.manifest.files;
 in
 {
   networkdNativeSystemd = pkgs.systemd.isNative && toString pkgs.systemd == "/usr"
     && !(pkgs.systemd ? drvPath);
   networkdHasElevenFiles = builtins.length (builtins.attrNames networkFiles) == 11;
   networkdRouteOrderPreserved = map (route: route.Destination)
-    example.config.systemd.network.networks."50-lo".routes == [ "198.18.0.0/15" "0.0.0.0/0" ];
-  networkdRulePreserved = example.config.systemd.network.networks."50-lo".routingPolicyRules
+    networkd.config.systemd.network.networks."50-lo".routes == [ "198.18.0.0/15" "0.0.0.0/0" ];
+  networkdRulePreserved = networkd.config.systemd.network.networks."50-lo".routingPolicyRules
     == [{ FirewallMark = "0xfeedc1a5"; Priority = 100; Table = 100; }];
-  networkdUsesNativeDropins = example.manifest.files ? "etc/systemd/system/systemd-networkd.service.d/overrides.conf"
-    && !(example.manifest.files ? "etc/systemd/system/systemd-networkd.service");
-  networkdNativeSockets = example.manifest.files ? "etc/systemd/system/systemd-networkd.socket.d/overrides.conf"
-    && example.manifest.files ? "etc/systemd/system/systemd-networkd-varlink-metrics.socket.d/overrides.conf";
-  networkdVendorAlias = example.manifest.links."etc/systemd/system/dbus-org.freedesktop.network1.service"
+  networkdUsesNativeDropins = networkd.manifest.files ? "etc/systemd/system/systemd-networkd.service.d/overrides.conf"
+    && !(networkd.manifest.files ? "etc/systemd/system/systemd-networkd.service");
+  networkdNativeSockets = networkd.manifest.files ? "etc/systemd/system/systemd-networkd.socket.d/overrides.conf"
+    && networkd.manifest.files ? "etc/systemd/system/systemd-networkd-varlink-metrics.socket.d/overrides.conf";
+  networkdVendorAlias = networkd.manifest.links."etc/systemd/system/dbus-org.freedesktop.network1.service"
     == "/usr/lib/systemd/system/systemd-networkd.service";
-  networkdVendorEnablement = example.manifest.links."etc/systemd/system/multi-user.target.wants/systemd-networkd.service"
+  networkdVendorEnablement = networkd.manifest.links."etc/systemd/system/multi-user.target.wants/systemd-networkd.service"
     == "/usr/lib/systemd/system/systemd-networkd.service";
   networkdVendorMask = masked.manifest.files."etc/systemd/system/systemd-networkd-wait-online.service" == "/dev/null"
     && !(masked.manifest.files ? "etc/systemd/system/systemd-networkd-wait-online.service.d/overrides.conf");
   networkdLinkWithoutDaemon = linkOnly.manifest.files ? "usr/lib/systemd/network/30-test.link"
     && linkOnly.manifest.vendorUnits == [ ] && linkOnly.manifest.services == { };
-  networkdNoEtcDuplicates = !(example.manifest.files ? "etc/systemd/network/50-lo.network");
+  networkdNoEtcDuplicates = !(networkd.manifest.files ? "etc/systemd/network/50-lo.network");
   networkdExtraEtcPreserved = extraFile.manifest.files ? "etc/systemd/network/99-extra.network"
     && !(extraFile.manifest.files ? "usr/lib/systemd/network/99-extra.network");
   networkdSourceOverridePreserved = overridden.manifest.files."usr/lib/systemd/network/50-lo.network"

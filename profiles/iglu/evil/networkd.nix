@@ -1,5 +1,4 @@
-# Network intent from profiles/iglu/evil. PPP, resolver, firewall and sysctl
-# configuration remain separate; this module only declares networkd files.
+{ lan, gateway, wan, proxy, macs }:
 { lib, ... }:
 let
   link = index: mac: lib.nameValuePair "${toString (30 + index)}-eth${toString index}" {
@@ -16,29 +15,26 @@ let
   };
   bridgePort = index: lib.nameValuePair "${toString (52 + index)}-eth${toString index}"
     (lib.recursiveUpdate (network "eth${toString index}" "enslaved") {
-      networkConfig.Bridge = "br-lan";
+      networkConfig.Bridge = lan;
     });
 in
 {
   systemd.network = {
     enable = true;
-    links = builtins.listToAttrs (lib.imap0 link [
-      "58:47:ca:76:f8:26" "58:47:ca:76:f8:27"
-      "58:47:ca:76:f8:28" "58:47:ca:76:f8:29"
-    ]);
-    netdevs."00-br-lan".netdevConfig = { Kind = "bridge"; Name = "br-lan"; };
+    links = builtins.listToAttrs (lib.imap0 link macs);
+    netdevs."00-${lan}".netdevConfig = { Kind = "bridge"; Name = lan; };
     networks = {
       "50-lo" = (network "lo" "carrier") // {
         # Preserve the two distinct local routes and the marked-traffic rule.
         routes = [
-          { Type = "local"; Destination = "198.18.0.0/15"; }
+          { Type = "local"; Destination = proxy.destination; }
           { Type = "local"; Destination = "0.0.0.0/0"; Table = 100; }
         ];
-        routingPolicyRules = [{ FirewallMark = "0xfeedc1a5"; Priority = 100; Table = 100; }];
+        routingPolicyRules = [{ FirewallMark = proxy.mark; Priority = 100; Table = 100; }];
       };
-      "51-br-lan" = lib.recursiveUpdate (network "br-lan" "carrier") {
+      "51-${lan}" = lib.recursiveUpdate (network lan "carrier") {
         networkConfig = {
-          Address = "10.172.42.1/24";
+          Address = "${gateway}/24";
           LinkLocalAddressing = "ipv6";
           DHCPPrefixDelegation = true;
           IPv6AcceptRA = false;
@@ -47,7 +43,7 @@ in
         dhcpPrefixDelegationConfig.Token = "::1";
         ipv6SendRAConfig = { Managed = true; OtherInformation = true; };
       };
-      "55-ppp-wan" = lib.recursiveUpdate (network "ppp-wan" null) {
+      "55-${wan}" = lib.recursiveUpdate (network wan null) {
         networkConfig = {
           LinkLocalAddressing = "ipv6";
           DHCP = "ipv6";

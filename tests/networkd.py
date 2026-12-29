@@ -1,18 +1,11 @@
 """Inspect generated networkd artifacts without activation or live networking."""
 
-import argparse
-import json
-import os
 import shlex
-import subprocess
-import tempfile
 from pathlib import Path
 
-from integration import ini
+from artifact import UNIT_DIR, VENDOR_DIR, Artifact, baseline, ini, parser
 
 NETWORK_DIR = "usr/lib/systemd/network/"
-UNIT_DIR = "etc/systemd/system/"
-VENDOR_DIR = "/usr/lib/systemd/system/"
 NETWORK_FILES = {
     "00-br-lan.netdev",
     "30-eth0.link",
@@ -98,92 +91,24 @@ def check_routes(configs):
     )
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--artifact", required=True)
-    parser.add_argument(
-        "--repo", type=Path, default=Path(__file__).resolve().parents[2]
-    )
-    parser.add_argument("--store-root", default="/nix/store")
-    args = parser.parse_args()
-
-    def physical(path):
-        # Resolve logical store paths, including symlinks within relocated,
-        # user-owned stores, without accessing or activating live networking.
-        path = str(path)
-        for _ in range(40):
-            if path.startswith("/nix/store/"):
-                path = args.store_root.rstrip("/") + path[len("/nix/store") :]
-            resolved = os.path.realpath(path)
-            if resolved == path:
-                return Path(path)
-            path = resolved
-        raise AssertionError(f"symlink loop: {path}")
-
-    artifact = physical(args.artifact)
-    manifest_path = artifact / "manifest.json"
-    assert manifest_path.is_file() and not manifest_path.is_symlink()
-    manifest = json.loads(manifest_path.read_text())
-    assert manifest["schema"] == 1 and manifest["kind"] == "system"
-    files, links = manifest["files"], manifest["links"]
-    assert isinstance(files, dict) and isinstance(links, dict)
-    expected = dict(files)
-    for name, target in links.items():
-        assert name not in expected or expected[name] == target, name
-        expected[name] = target
-    for name, target in expected.items():
-        destination = artifact / name
-        assert destination.is_symlink(), name
-        assert os.readlink(destination) == target, (name, target)
-    leaves = {
-        str(path.relative_to(artifact))
-        for path in artifact.rglob("*")
-        if path.is_symlink() or path.is_file()
-    }
-    assert leaves == set(expected) | {"manifest.json"}, leaves ^ (
-        set(expected) | {"manifest.json"}
-    )
+def check_networkd(artifact, reference):
+    manifest = artifact.manifest
+    files, links, expected = artifact.files, artifact.links, artifact.names
     assert not any(
         name == "etc/systemd/network" or name.startswith("etc/systemd/network/")
         for name in expected
     ), "networkd configuration must not be duplicated in /etc"
-    assert not any(
-        name == "etc/ppp/keys"
-        or name.startswith("etc/ppp/keys/")
-        or name in {"etc/ppp/chap-secrets", "etc/ppp/pap-secrets"}
-        for name in expected
-    ), "credentials must remain external"
-    assert not os.path.lexists(artifact / "etc/ppp/keys")
-
-    def text(name):
-        return physical(files[name]).read_text()
 
     network_names = {NETWORK_DIR + name for name in NETWORK_FILES}
     assert {name for name in expected if name.startswith(NETWORK_DIR)} == network_names
     assert network_names <= files.keys(), (
         "networkd configuration must be manifest files"
     )
-    configs = {name: ini(text(NETWORK_DIR + name)) for name in NETWORK_FILES}
-    with tempfile.TemporaryDirectory() as temp:
-        subprocess.run(
-            [
-                "/usr/bin/bash",
-                "-c",
-                'set -ea; source "$1"; exec /usr/bin/python3 "$2" networkd "$3"',
-                "baseline",
-                str(args.repo / "profiles/iglu/evil/make.defaults"),
-                str(args.repo / "scripts/gen-network.py"),
-                temp,
-            ],
-            check=True,
-        )
-        baseline = Path(temp)
-        assert {path.name for path in baseline.iterdir()} == NETWORK_FILES
-        for name in sorted(NETWORK_FILES):
-            # ini retains lists of section blocks and directive values: both
-            # local Route blocks (and any duplicate directives) survive.
-            old = ini((baseline / name).read_text())
-            assert configs[name] == old, (name, configs[name], old)
+    configs = {name: ini(artifact.text(NETWORK_DIR + name)) for name in NETWORK_FILES}
+    assert reference.keys() == NETWORK_FILES
+    for name, config in configs.items():
+        old = ini(reference[name].decode())
+        assert config == old, (name, config, old)
     check_routes(configs)
     print(
         "PASS: all 11 networkd files match gen-network.py (4 link, 1 netdev, 6 network)"
@@ -220,7 +145,7 @@ def main():
     dropins = {}
     for name in sorted(DROPIN_UNITS):
         dropin_name = UNIT_DIR + name + ".d/overrides.conf"
-        dropin_text = text(dropin_name)
+        dropin_text = artifact.text(dropin_name)
         assert "/run/current-system" not in dropin_text, name
         assert "LD_PRELOAD" not in dropin_text and "NIX_REDIRECTS" not in dropin_text, (
             name
@@ -271,11 +196,13 @@ def main():
     ):
         trigger_files = networkd["Unit"][0][field]
         assert len(trigger_files) == 1, (field, trigger_files)
-        assert physical(trigger_files[0]).read_text() == " ".join(sources), field
+        trigger = artifact.physical(trigger_files[0])
+        assert trigger.read_text() == " ".join(sources), field
     print(
         "PASS: restart/reload trigger sources, complete manifest layout, no credentials"
     )
 
 
 if __name__ == "__main__":
-    main()
+    args = parser(__doc__).parse_args()
+    check_networkd(Artifact(args), baseline(args.repo, "networkd"))

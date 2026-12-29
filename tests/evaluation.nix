@@ -1,15 +1,7 @@
-{ api, pkgs }:
+{ lib, pkgs, evil, succeeds, system }:
 let
-  lib = pkgs.lib;
-  succeeds = value: (builtins.tryEval (builtins.deepSeq value true)).success;
-  system = modules: api.mkSystem { inherit pkgs modules; };
-  ppp = {
-    services.pppd = {
-      enable = true;
-      peers.ppp-wan.pppoeInterface = "eth3";
-    };
-  };
-  example = system [ ppp ];
+  ppp = evil.pppd;
+  pppd = system [ ppp ];
   manual = system [{
     services.pppd = {
       enable = true;
@@ -36,11 +28,11 @@ in
     && lib.getExe pkgs.iproute2 == "/usr/bin/ip";
   noNixPackageFallback = !(pkgs ? hello) && !(pkgs ? stdenv) && pkgs.libredirect.isNative;
   disabledByDefault = (system [ ]).manifest.files == { };
-  pppInstanceNamePreserved = example.manifest.files ? "etc/systemd/system/pppd@ppp-wan.service";
-  pppEnablementIsRelative = example.manifest.links.
+  pppInstanceNamePreserved = pppd.manifest.files ? "etc/systemd/system/pppd@ppp-wan.service";
+  pppEnablementIsRelative = pppd.manifest.links.
     "etc/systemd/system/multi-user.target.wants/pppd@ppp-wan.service" == "../pppd@ppp-wan.service";
-  noNixRuntimeInjection = example.config.systemd.services.pppd-ppp-wan.environment.LD_PRELOAD == null
-    && example.config.systemd.services.pppd-ppp-wan.environment.NIX_REDIRECTS == null;
+  noNixRuntimeInjection = pppd.config.systemd.services.pppd-ppp-wan.environment.LD_PRELOAD == null
+    && pppd.config.systemd.services.pppd-ppp-wan.environment.NIX_REDIRECTS == null;
   manualPeerHasNoPreStart = !(manual.config.systemd.services.pppd-dialup.serviceConfig ? ExecStartPre);
   autostartFalseHasNoLink = manual.manifest.links == { };
   disabledPeerIsAbsent = !(manual.manifest.files ? "etc/ppp/peers/disabled");

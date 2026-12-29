@@ -1,5 +1,6 @@
 {
   lib,
+  nixpkgs,
   system,
   toolchainId,
   shell ? "/usr/bin/bash",
@@ -11,6 +12,10 @@ let
   pkgs = builders // nativePackages // {
     inherit lib system nativePackage;
     buildPackages = pkgs;
+    # The upstream dnsmasq renderer only needs the pure format and writeText.
+    formats.keyValue = (import (nixpkgs + "/pkgs/pkgs-lib/formats/key-value") {
+      inherit lib pkgs;
+    }).format;
     configurationTree = import ../build-support/configuration-tree {
       inherit lib python;
       inherit (builders) runCommand;

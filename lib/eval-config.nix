@@ -1,4 +1,4 @@
-{ lib, nixpkgs, pkgs, modules }:
+{ lib, nixpkgs, pkgs, modules, name }:
 let
   utils = import (nixpkgs + "/nixos/lib/utils.nix") {
     inherit lib pkgs;
@@ -12,6 +12,7 @@ let
       ../modules/system-base.nix
       ../modules/pppd.nix
       ../modules/networkd.nix
+      ../modules/router.nix
     ] ++ modules;
   };
   failed = builtins.filter (item: !item.assertion) evaluated.config.assertions;
@@ -24,5 +25,5 @@ in
 {
   inherit config manifest;
   inherit (evaluated) options;
-  artifact = pkgs.configurationTree { inherit manifest; };
+  artifact = pkgs.configurationTree { inherit name manifest; };
 }

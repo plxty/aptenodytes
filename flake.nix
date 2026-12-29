@@ -6,7 +6,7 @@
 
   outputs = { nixpkgs, ... }:
     let
-      api = import ./scripts/lib { inherit nixpkgs; };
+      api = import ./lib { inherit nixpkgs; };
       system = "x86_64-linux";
       pkgs = api.mkPkgs {
         inherit system;
@@ -14,55 +14,20 @@
         # module sources, not the Gentoo environment used by native builders.
         toolchainId = "gentoo-native-v1";
       };
-      example = api.mkSystem {
-        inherit pkgs;
-        modules = [ ./scripts/examples/pppd.nix ];
-      };
-      networkd = api.mkSystem {
-        inherit pkgs;
-        modules = [ ./scripts/examples/networkd.nix ];
-      };
-      router = api.mkSystem {
-        inherit pkgs;
-        modules = [ ./scripts/examples/router.nix ];
-      };
-      evaluation = (import ./scripts/tests/evaluation.nix { inherit api pkgs; })
-        // (import ./scripts/tests/networkd-evaluation.nix { inherit api pkgs; });
+      evil = import ./profiles/iglu/evil;
+      packages = api.mkProfilePackages { inherit pkgs; name = "evil"; components = evil; };
+      checkPackage = name: artifact: pkgs.runCommand "aptenodytes-${name}-check" { } ''
+        /usr/bin/python3 -B ${./.}/tests/integration.py \
+          --package ${name} --artifact ${artifact}
+        mkdir -p "$out"
+      '';
     in
     {
       lib = api;
-      packages.${system} = {
-        default = example.artifact;
-        pppd-example = example.artifact;
-        networkd-example = networkd.artifact;
-        router-example = router.artifact;
-      };
-      checks.${system} = {
-        native-builders = import ./scripts/tests/builders.nix { inherit api pkgs; };
-        evaluation =
-          assert builtins.all (passed: passed) (builtins.attrValues evaluation);
-          pkgs.writeText "aptenodytes-evaluation-checks" (builtins.toJSON evaluation);
-        pppd = pkgs.runCommand "aptenodytes-pppd-check" { } ''
-          /usr/bin/python3 ${./scripts/tests/integration.py} \
-            --repo ${./.} --artifact ${example.artifact}
-          mkdir -p "$out"
-        '';
-        networkd = pkgs.runCommand "aptenodytes-networkd-check" {
-          PYTHONDONTWRITEBYTECODE = "1";
-        } ''
-          /usr/bin/python3 ${./scripts/tests}/networkd.py \
-            --repo ${./.} --artifact ${networkd.artifact}
-          mkdir -p "$out"
-        '';
-        router = pkgs.runCommand "aptenodytes-router-check" {
-          PYTHONDONTWRITEBYTECODE = "1";
-        } ''
-          /usr/bin/python3 ${./scripts/tests}/integration.py \
-            --repo ${./.} --artifact ${router.artifact} --allow-extra
-          /usr/bin/python3 ${./scripts/tests}/networkd.py \
-            --repo ${./.} --artifact ${router.artifact}
-          mkdir -p "$out"
-        '';
+      packages.${system} = packages // { default = packages.evil; };
+      checks.${system} = builtins.mapAttrs checkPackage packages // {
+        native-builders = import ./tests/builders.nix { inherit api pkgs; };
+        evaluation = import ./tests/check-evaluation.nix { inherit api pkgs evil; };
       };
     };
 }

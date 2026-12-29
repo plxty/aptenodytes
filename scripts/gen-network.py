@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
 
+import argparse
 import json
 import os
-import sys
-from textwrap import dedent as _dedent, indent as _indent
-from collections.abc import Callable
+from collections.abc import Callable, ItemsView
 from io import StringIO
 from ipaddress import IPv4Network
-from typing import Any, Dict, List, Optional, Self, Tuple, ItemsView
+from textwrap import dedent as _dedent
+from textwrap import indent as _indent
+from typing import Any, Self
 
 
 class MultiDict:
-    _elem: Dict[Any, List[Any]]
+    _elem: dict[Any, list[Any]]
 
     def __init__(self: Self) -> None:
-        self._elem = dict()
+        self._elem = {}
 
-    def get(self: Self, key: Any, which: Optional[int] = None) -> List[Any] | Any:
+    def get(self: Self, key: Any, which: int | None = None) -> list[Any] | Any:
         value = self._elem[key]
         if which is not None:
             return value[which]
@@ -28,8 +29,8 @@ class MultiDict:
     def set(
         self: Self,
         key: Any,
-        value: List[Any] | Any,
-        which: Optional[int] = None,
+        value: list[Any] | Any,
+        which: int | None = None,
         allow_multi: bool = True,
     ) -> Self:
         if type(value) is not list:
@@ -47,16 +48,11 @@ class MultiDict:
     def set1(self: Self, key: Any, value: Any) -> Self:
         return self.set(key, value, 0, False)
 
-    def items(self: Self) -> ItemsView[Any, List[Any]]:
+    def items(self: Self) -> ItemsView[Any, list[Any]]:
         return self._elem.items()
 
-    def items1(self: Self) -> List[Tuple[Any, Any]]:
-        # TODO: make ItemsView[.., ..]
-        result: List[Tuple[Any, Any]] = list()
-        for key, values in self.items():
-            for value in values:
-                result.append((key, value))
-        return result
+    def items1(self: Self) -> list[tuple[Any, Any]]:
+        return [(key, value) for key, values in self.items() for value in values]
 
     def __contains__(self: Self, key: Any) -> bool:
         return key in self._elem
@@ -83,51 +79,30 @@ def indent(text: str, level: int) -> str:
 
 
 # (Network -> Attribute) -> (Collect -> Config) -> Generate
-type Attribute = MultiDict[str, Any]  # key -> [value]
-type Network = Dict[str, Attribute]  # iface -> Attribute
-type Config = MultiDict[str, Dict[str, Any] | Any]  # section -> [key -> value]
-type Collect = Dict[str, Config]  # filename -> Config
-type Generate = Dict[str, str]  # filename -> content
+type Attribute = MultiDict  # key -> [value]
+type Network = dict[str, Attribute]  # iface -> Attribute
+type Config = MultiDict  # section -> [key -> value]
+type Collect = dict[str, Config]  # filename -> Config
+type Generate = dict[str, str]  # filename -> content
 
 
-# arg helpers, note default parameters are like "static" variable:
-# TODO: type hints... complex...
-def deduce_arg_type(
-    cat: Optional[str] = None,
-    typ: Optional[str] = None,
-    collect_types: Dict[str, Any] = dict(),
-    collect_per_iface_types: Dict[str, Any] = dict(),
-    generate_types: Dict[str, Any] = dict(),
-) -> Any:
-    def get_types(cat: str) -> Dict[str, Any]:
-        match cat:
-            case "collect":
-                return collect_types
-            case "collect_per_iface":
-                return collect_per_iface_types
-            case "generate":
-                return generate_types
-        raise
-
-    if cat is not None and typ is not None:
-        types = get_types(cat)
-        if typ == "*":
-            return list(types.values())
-        if typ in types:
-            return [types[typ]]
-        return list()
-
-    def inner(func):
-        cat, typ = func.__name__.rsplit("_", maxsplit=1)
-        get_types(cat)[typ] = func
-        return func
-
-    return inner
+# Preserve registration order for the combined '*' output.
+stages: dict[str, dict[str, Callable]] = {
+    "collect": {},
+    "collect_per_iface": {},
+    "generate": {},
+}
 
 
-@deduce_arg_type()
+def register[F: Callable](func: F) -> F:
+    stage, target = func.__name__.rsplit("_", 1)
+    stages[stage][target] = func
+    return func
+
+
+@register
 def collect_per_iface_networkd(network: Network, iface: str) -> Collect:
-    result: Collect = dict()
+    result: Collect = {}
     attrs = network[iface]
 
     if "mac" in attrs:
@@ -245,7 +220,7 @@ def collect_per_iface_networkd(network: Network, iface: str) -> Collect:
         )
 
     # TODO: optimize...
-    for _, ppp_value in network.items():
+    for ppp_value in network.values():
         if "pppoe" not in ppp_value:
             continue
         if ppp_value.get1("pppoe") == iface:
@@ -265,9 +240,9 @@ def collect_per_iface_networkd(network: Network, iface: str) -> Collect:
     return result
 
 
-@deduce_arg_type()
+@register
 def collect_dnsmasq(network: Network) -> Collect:
-    result: Collect = dict()
+    result: Collect = {}
 
     # FIXME: Make per-iface?
     for iface, attrs in network.items():
@@ -330,11 +305,8 @@ def collect_dnsmasq(network: Network) -> Collect:
         )
     )
 
-    for _, ppp_value in network.items():
-        if "pppoe" not in ppp_value:
-            continue
+    if any("pppoe" in peer for peer in network.values()):
         dnsmasq_config.set1("resolv-file", "/etc/ppp/resolv.conf")
-        break
 
     if len(dns) != 0:
         dnsmasq_config.set("server", dns[0])
@@ -350,9 +322,9 @@ def collect_dnsmasq(network: Network) -> Collect:
     return result
 
 
-@deduce_arg_type()
+@register
 def collect_per_iface_pppoe(network: Network, iface: str) -> Collect:
-    result: Collect = dict()
+    result: Collect = {}
     attrs = network[iface]
 
     if "pppoe" not in attrs:
@@ -377,14 +349,10 @@ def collect_per_iface_pppoe(network: Network, iface: str) -> Collect:
     return result
 
 
-@deduce_arg_type()
+@register
 def collect_sysctl(network: Network) -> Collect:
-    result: Collect = dict()
-
-    for _, attrs in network.items():
-        if "bridge" in attrs and "inet" in attrs:
-            break
-    else:
+    result: Collect = {}
+    if not any("bridge" in attrs and "inet" in attrs for attrs in network.values()):
         return result
 
     result["00-router.conf"] = (
@@ -396,9 +364,9 @@ def collect_sysctl(network: Network) -> Collect:
     return result
 
 
-@deduce_arg_type()
+@register
 def collect_nftables(network: Network) -> Collect:
-    result: Collect = dict()
+    result: Collect = {}
 
     # accept dhcpv4 client/server, @see nixos-fw :)
     firewall_rpfilter_pre = dedent("""
@@ -406,14 +374,14 @@ def collect_nftables(network: Network) -> Collect:
         meta nfproto ipv4 udp sport . udp dport { 67 . 68, 68 . 67 } accept
         fib saddr . mark . iif oif exists accept
     """)
-    firewall_rpfilter: List[str] = list()
+    firewall_rpfilter: list[str] = []
 
     # blocking outer wilds:
     firewall_input_pre = dedent("""
         type filter hook input priority filter; policy drop;
         iifname { "lo" } accept
     """)
-    firewall_input: List[str] = list()
+    firewall_input: list[str] = []
     firewall_input_post = dedent("""
         ct state vmap {
             invalid : drop,
@@ -426,7 +394,7 @@ def collect_nftables(network: Network) -> Collect:
     """)
 
     # allow ping by default:
-    firewall_input_allow: List[str] = list()
+    firewall_input_allow: list[str] = []
     firewall_input_allow_post = dedent("""
         icmp type echo-request accept
         icmpv6 type != { nd-redirect, 139 } accept
@@ -436,7 +404,7 @@ def collect_nftables(network: Network) -> Collect:
     # masquerade...
     nat_pre = "type nat hook prerouting priority dstnat;"
     nat_post_pre = "type nat hook postrouting priority srcnat;"
-    nat_post: List[str] = list()
+    nat_post: list[str] = []
     nat_out = "type nat hook output priority mangle;"
 
     rules: Config = MultiDict().set(
@@ -481,7 +449,7 @@ def collect_nftables(network: Network) -> Collect:
             firewall_input_allow.append(accept_rule)
 
     # assemble them up:
-    def concat(content: List[str | List[str]]) -> str:
+    def concat(content: list[str | list[str]]) -> str:
         result = StringIO()
         for lines in content:
             if type(lines) is list:
@@ -521,9 +489,9 @@ def collect_nftables(network: Network) -> Collect:
     return result
 
 
-@deduce_arg_type()
+@register
 def generate_networkd(collect: Collect) -> Generate:
-    result: Generate = dict()
+    result: Generate = {}
 
     # please do avoid 80+, as it ships with default networkd:
     netdev_i = 0
@@ -557,9 +525,9 @@ def generate_networkd(collect: Collect) -> Generate:
     return result
 
 
-@deduce_arg_type()
+@register
 def generate_dnsmasq(collect: Collect) -> Generate:
-    result: Generate = dict()
+    result: Generate = {}
 
     filename = "dnsmasq.conf"
     if filename not in collect:
@@ -577,9 +545,9 @@ def generate_dnsmasq(collect: Collect) -> Generate:
     return result
 
 
-@deduce_arg_type()
+@register
 def generate_pppoe(collect: Collect) -> Generate:
-    result: Generate = dict()
+    result: Generate = {}
 
     for filename, config in collect.items():
         if not filename.startswith("ppp-") or "." in filename:
@@ -596,9 +564,9 @@ def generate_pppoe(collect: Collect) -> Generate:
     return result
 
 
-@deduce_arg_type()
+@register
 def generate_sysctl(collect: Collect) -> Generate:
-    result: Generate = dict()
+    result: Generate = {}
 
     filename = "00-router.conf"
     if filename not in collect:
@@ -613,9 +581,9 @@ def generate_sysctl(collect: Collect) -> Generate:
     return result
 
 
-@deduce_arg_type()
+@register
 def generate_nftables(collect: Collect) -> Generate:
-    result: Generate = dict()
+    result: Generate = {}
 
     filename = "00-route.rules"
     if filename not in collect:
@@ -640,7 +608,24 @@ def generate_nftables(collect: Collect) -> Generate:
 
 # dead simple declarative config for network
 def main() -> None:
-    network: Network = dict()
+    targets = sorted(stages["generate"])
+    parser = argparse.ArgumentParser(description="Generate configs from IGLU_NETWORK.")
+    parser.add_argument("--list", action="store_true", help="list targets and exit")
+    parser.add_argument("target", nargs="?", choices=[*targets, "*"])
+    parser.add_argument("output", nargs="?", help="output directory or 'stdout'")
+    args = parser.parse_args()
+    if args.list:
+        print(*targets, sep="\n")
+        return
+    if not args.target or not args.output:
+        parser.error("target and output are required")
+
+    def handlers(stage: str) -> list[Callable]:
+        return [
+            func for name, func in stages[stage].items() if args.target in (name, "*")
+        ]
+
+    network: Network = {}
     for line in os.environ["IGLU_NETWORK"].split(";"):
         attrs: Attribute = MultiDict()
         iface, *raw = line.strip().split()
@@ -654,28 +639,19 @@ def main() -> None:
             attrs.set(key, value)
         network[iface] = attrs
 
-    # deduce from decorator:
-    typ, output = sys.argv[1:]
-    collect_fns: List[Callable[[Network], Collect]] = deduce_arg_type("collect", typ)
-    collect_per_iface_fns: List[Callable[[Network, str], Collect]] = deduce_arg_type(
-        "collect_per_iface", typ
-    )
-    generate_fns: List[Callable[[Collect], Generate]] = deduce_arg_type("generate", typ)
+    collect: Collect = {}
+    for collector in handlers("collect"):
+        collect.update(collector(network))
+    per_iface = handlers("collect_per_iface")
+    for iface in network:
+        for collector in per_iface:
+            collect.update(collector(network, iface))
 
-    # stage collect:
-    collect: Collect = dict()
-    for cfn in collect_fns:
-        collect.update(cfn(network))
-    for iface in network.keys():
-        for cpifn in collect_per_iface_fns:
-            collect.update(cpifn(network, iface))
+    generate: Generate = {}
+    for generator in handlers("generate"):
+        generate.update(generator(collect))
 
-    # stage generate:
-    generate: Generate = dict()
-    for gfn in generate_fns:
-        generate.update(gfn(collect))
-
-    # output to stdout or else:
+    output = args.output
     for filename, content in generate.items():
         if output == "stdout":
             print(f">>> Exposing {filename}...")
