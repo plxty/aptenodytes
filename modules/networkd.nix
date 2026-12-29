@@ -1,6 +1,6 @@
 # Reuse upstream networkd configuration and route rendering, not NixOS boot,
 # resolver, account or package management. Gentoo supplies the native services.
-{ config, lib, pkgs, nixpkgs, ... }:
+{ config, lib, pkgs, ... }:
 let
   inherit (lib) mkOption types;
   option = type: default: mkOption { inherit type default; };
@@ -14,8 +14,6 @@ let
   ) cfg.units);
 in
 {
-  imports = [ (nixpkgs + "/nixos/modules/system/boot/networkd.nix") ];
-
   # These interfaces are referenced/defined by the upstream module even in
   # disabled mkIf branches. They do not import the corresponding NixOS modules.
   options = {

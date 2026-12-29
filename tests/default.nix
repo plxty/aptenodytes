@@ -10,7 +10,7 @@ let
   };
 
   # Test the network modules independently as well as in the complete host.
-  names = [ "dnsmasq" "networkd" "nftables" "pppd" "sysctl" ];
+  names = [ "dnsmasq" "mihomo" "networkd" "nftables" "pppd" "sysctl" ];
   components = lib.genAttrs names (name: {
     imports = [ ../profiles/iglu/evil ];
     disabledModules = map (other: ../profiles/iglu/evil + "/${other}.nix") (lib.remove name names);

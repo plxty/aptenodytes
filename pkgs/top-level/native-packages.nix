@@ -1,6 +1,8 @@
 { nativePackage }:
 {
   systemd = nativePackage { name = "systemd"; };
+  mihomo = nativePackage { name = "mihomo"; mainProgram = "mihomo"; };
+  dnsmasq = nativePackage { name = "dnsmasq"; mainProgram = "dnsmasq"; };
   ppp = nativePackage {
     name = "ppp";
     executables.pppd = "/usr/sbin/pppd";

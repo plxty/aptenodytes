@@ -1,9 +1,8 @@
 """Inspect generated networkd artifacts without activation or live networking."""
 
 import shlex
-from pathlib import Path
 
-from artifact import FIXTURES, UNIT_DIR, VENDOR_DIR, Artifact, ini, parser
+from artifact import FIXTURES, UNIT_DIR, Artifact, ini, parser
 
 NETWORK_DIR = "usr/lib/systemd/network/"
 NETWORK_FILES = {
@@ -93,7 +92,7 @@ def check_routes(configs):
 
 def check_networkd(artifact):
     manifest = artifact.manifest
-    files, links, expected = artifact.files, artifact.links, artifact.names
+    files, expected = artifact.files, artifact.names
     assert not any(
         name == "etc/systemd/network" or name.startswith("etc/systemd/network/")
         for name in expected
@@ -121,23 +120,9 @@ def check_networkd(artifact):
         assert UNIT_DIR + name not in expected, f"vendor unit replaced: {name}"
         assert "usr/lib/systemd/system/" + name not in expected, name
 
-    native_links = {
-        "dbus-org.freedesktop.network1.service": "systemd-networkd.service",
-        "multi-user.target.wants/systemd-networkd.service": "systemd-networkd.service",
-        "network-online.target.wants/systemd-networkd-wait-online.service": (
-            "systemd-networkd-wait-online.service"
-        ),
-        "sockets.target.wants/systemd-networkd.socket": "systemd-networkd.socket",
-        "sockets.target.wants/systemd-networkd-varlink-metrics.socket": (
-            "systemd-networkd-varlink-metrics.socket"
-        ),
+    assert artifact.enabled & VENDOR_UNITS == DROPIN_UNITS - {
+        "systemd-networkd-wait-online@.service"
     }
-    for name, unit_name in native_links.items():
-        assert links[UNIT_DIR + name] == VENDOR_DIR + unit_name, name
-    for name, target in links.items():
-        if Path(name).name in VENDOR_UNITS or Path(target).name in VENDOR_UNITS:
-            assert target == VENDOR_DIR + Path(target).name, (name, target)
-            assert Path(target).name in vendor_units, (name, target)
 
     dropins = {}
     for name in sorted(DROPIN_UNITS):
@@ -149,6 +134,12 @@ def check_networkd(artifact):
         )
         dropins[name] = ini(dropin_text)
     networkd = dropins["systemd-networkd.service"]
+    assert networkd["Install"] == [
+        {
+            "Alias": ["dbus-org.freedesktop.network1.service"],
+            "WantedBy": ["multi-user.target"],
+        }
+    ]
     assert all(
         "ExecStart" not in block for blocks in networkd.values() for block in blocks
     ), "networkd must inherit the native vendor ExecStart"
@@ -165,7 +156,7 @@ def check_networkd(artifact):
         assert "/nix/store/" not in commands[1], command
         if "@" in name:
             assert command[1:3] == ["-i", "%i"], command
-    print("PASS: native vendor units, alias/enable links, and service/socket drop-ins")
+    print("PASS: native vendor units, install plan, and service/socket drop-ins")
 
     global_config = "etc/systemd/networkd.conf"
     assert global_config in files

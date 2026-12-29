@@ -9,7 +9,6 @@ from pathlib import Path
 # Captured from the last Gentoo network profile before retiring its ebuilds.
 FIXTURES = Path(__file__).parent / "fixtures/evil"
 UNIT_DIR = "etc/systemd/system/"
-VENDOR_DIR = "/usr/lib/systemd/system/"
 
 
 def parser(description):
@@ -46,6 +45,11 @@ class Artifact:
         assert self.manifest["schema"] == 1 and self.manifest["kind"] == "system"
         self.files = self.manifest["files"]
         self.links = self.manifest["links"]
+        self.enabled = set(self.manifest["systemd"]["enable"])
+        self.disabled = set(self.manifest["systemd"]["disable"])
+        assert self.enabled.isdisjoint(self.disabled)
+        assert not self.links, "systemctl owns enablement and alias links"
+        assert not any(p.startswith("etc/systemd/system-preset/") for p in self.files)
         for entries in (self.files, self.links):
             assert isinstance(entries, dict)
             for name, target in entries.items():

@@ -3,7 +3,8 @@
 *net-dialup/ppp:0
 *net-dns/dnsmasq:0
 *net-firewall/nftables:0
-*net-proxy/mihomo:ridgeni
+*net-proxy/mihomo:0
+*dev-libs/v2ray-rules-dat-bin:0
 
 # oldnix
 *sys-fs/zfs

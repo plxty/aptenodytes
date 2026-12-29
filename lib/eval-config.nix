@@ -10,7 +10,7 @@
 import (nixpkgs + "/nixos/lib/eval-config.nix") {
   inherit lib modules;
   system = null;
-  baseModules = import ../modules/module-list.nix { inherit nixpkgs; };
+  baseModules = import ../modules/module-list.nix { inherit lib nixpkgs; };
   extraModules = [ { _module.args.pkgs = pkgs; } ];
   specialArgs = { inherit nixpkgs; modulesPath = toString ../modules; } // specialArgs;
 }

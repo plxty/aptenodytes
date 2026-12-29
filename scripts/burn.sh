@@ -33,7 +33,8 @@ Usage: $0 [options] [IGLU_ID] [EPREFIX] [-- command ...]
   --switch       build the Gentoo system, burn, then install its configuration
   --switch-only  build and install without running the Gentoo burn
   --dry-run      build and preview the switch; no burn or target changes
-Defaults: IGLU_ID=$IGLU_ID EPREFIX=$EPREFIX. Switching does not restart services.
+Defaults: IGLU_ID=$IGLU_ID EPREFIX=$EPREFIX.
+Switching sets boot enablement with systemctl --root, without starting or reloading services.
 Conflicting updates are left as ._cfgNNNN_* for dispatch-conf in the target.
 EOF
 		exit 0

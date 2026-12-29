@@ -28,19 +28,6 @@ let
     ${"etc/systemd/system/${unit.name}" + lib.optionalString (unit.enable && isVendor unit.name) ".d/overrides.conf"} =
       if unit.enable then "${unit.unit}/${unit.name}" else "/dev/null";
   }) units;
-
-  unitLinks = unit:
-    let
-      target = if isVendor unit.name then "/usr/lib/systemd/system/${unit.name}" else unit.name;
-      dependencies = suffix: parents: map (parent: {
-        "etc/systemd/system/${parent}.${suffix}/${unit.name}" =
-          if lib.hasPrefix "/" target then target else "../${target}";
-      }) parents;
-    in
-    dependencies "wants" unit.wantedBy
-    ++ dependencies "requires" unit.requiredBy
-    ++ dependencies "upholds" unit.upheldBy
-    ++ map (alias: { "etc/systemd/system/${alias}" = target; }) unit.aliases;
 in
 {
   schema = 1;
@@ -50,7 +37,11 @@ in
   # Store objects are read-only. These modes apply to installed copies only.
   modes = lib.mapAttrs' (name: file: lib.nameValuePair (destination name) file.mode)
     (lib.filterAttrs (_: file: file.mode != "0644") config.environment.etc);
-  links = mergeOwned (lib.concatMap unitLinks units);
+  links = { };
+  systemd = {
+    enable = config.systemd.enabledUnits;
+    disable = lib.unique config.systemd.disabledUnits;
+  };
   services = mergeOwned (lib.mapAttrsToList (_: service: {
     ${service.name} = {
       inherit (service)

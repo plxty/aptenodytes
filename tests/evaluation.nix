@@ -13,6 +13,14 @@ let
     environment.etc."ppp/peers/ppp-wan".source =
       lib.mkForce (pkgs.writeText "replacement-peer" "noauth\n");
   } ];
+  install = system [{
+    systemd.units."example.service" = {
+      text = "[Service]\nExecStart=/usr/bin/true\n";
+      aliases = [ "other.service" ];
+      requiredBy = [ "basic.target" ];
+      upheldBy = [ "multi-user.target" ];
+    };
+  }];
   sourceFile = system [{
     environment.etc.provider.source = ./fixtures/provider;
     systemd.services.example = {
@@ -29,12 +37,17 @@ in
   noNixPackageFallback = !(pkgs ? hello) && !(pkgs ? stdenv) && pkgs.libredirect.isNative;
   disabledByDefault = (system [ ]).manifest.files == { };
   pppInstanceNamePreserved = pppd.manifest.files ? "etc/systemd/system/pppd@ppp-wan.service";
-  pppEnablementIsRelative = pppd.manifest.links.
-    "etc/systemd/system/multi-user.target.wants/pppd@ppp-wan.service" == "../pppd@ppp-wan.service";
+  pppAutostart = pppd.manifest.systemd.enable == [ "pppd@ppp-wan.service" ];
+  unitInstallMetadata = install.manifest.systemd.enable == [ "example.service" ]
+    && lib.all (line: lib.hasInfix line install.config.systemd.units."example.service".text)
+      [ "[Install]" "Alias=other.service" "RequiredBy=basic.target" "UpheldBy=multi-user.target" ];
+  conflictingEnablementRejected = !(succeeds (system [ ppp {
+    systemd.disabledUnits = [ "pppd@ppp-wan.service" ];
+  } ]).artifact.drvPath);
   noNixRuntimeInjection = pppd.config.systemd.services.pppd-ppp-wan.environment.LD_PRELOAD == null
     && pppd.config.systemd.services.pppd-ppp-wan.environment.NIX_REDIRECTS == null;
   manualPeerHasNoPreStart = !(manual.config.systemd.services.pppd-dialup.serviceConfig ? ExecStartPre);
-  autostartFalseHasNoLink = manual.manifest.links == { };
+  manualPeerNotEnabled = manual.manifest.systemd.enable == [ ];
   disabledPeerIsAbsent = !(manual.manifest.files ? "etc/ppp/peers/disabled");
   explicitPeerSourcePreserved = overridden.manifest.files."etc/ppp/peers/ppp-wan"
     == toString overridden.config.environment.etc."ppp/peers/ppp-wan".source;

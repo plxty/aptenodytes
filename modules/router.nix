@@ -1,10 +1,5 @@
-# Take only the upstream option declarations. Their config sections install
-# packages, manage accounts/resolvconf, or introduce NixOS-wide kernel defaults.
-{ config, lib, pkgs, nixpkgs, ... }:
+{ config, lib, pkgs, ... }:
 let
-  optionsOf = path: (import (nixpkgs + "/nixos/modules/${path}") {
-    inherit config lib pkgs;
-  }).options;
   sysctl = lib.filterAttrs (_: value: value != null) config.boot.kernel.sysctl;
   dnsmasq = config.services.dnsmasq;
   nftables = config.networking.nftables;
@@ -25,18 +20,6 @@ let
   '';
 in
 {
-  options = {
-    boot.kernel.sysctl = (optionsOf "config/sysctl.nix").boot.kernel.sysctl;
-    services.dnsmasq = {
-      inherit ((optionsOf "services/networking/dnsmasq.nix").services.dnsmasq)
-        enable settings configFile;
-    };
-    networking.nftables = {
-      inherit ((optionsOf "services/networking/nftables.nix").networking.nftables)
-        enable ruleset;
-    };
-  };
-
   config = lib.mkMerge [
     (lib.mkIf (sysctl != { }) (vendorConfig {
       unit = "systemd-sysctl";
@@ -56,7 +39,7 @@ in
       file = "nftables.rules.d/00-route.rules";
       contents = { text = nftables.ruleset; mode = "0400"; };
       service = {
-        wantedBy = [ "multi-user.target" ];
+        wantedBy = [ "basic.target" ];
         serviceConfig.ExecStart = [ "" "/usr/libexec/nftables/nftables.sh load ${rulesSave}" ];
       };
     }))

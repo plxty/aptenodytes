@@ -1,6 +1,7 @@
 {
   imports = [
     ./dnsmasq.nix
+    ./mihomo.nix
     ./networkd.nix
     ./nftables.nix
     ./portage.nix
@@ -22,12 +23,11 @@
       "58:47:ca:76:f8:26" "58:47:ca:76:f8:27"
       "58:47:ca:76:f8:28" "58:47:ca:76:f8:29"
     ];
-    # Keep the proxy endpoints in sync with the separately managed mihomo service.
     proxy = {
       destination = "198.18.0.0/15";
       mark = "0xfeedc1a5";
-      endpoint = "127.0.0.1:7892";
-      dns = "127.0.0.1#1053";
+      tproxyPort = 7892;
+      dnsPort = 1053;
     };
   };
 }

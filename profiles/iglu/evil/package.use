@@ -1,4 +1,4 @@
 sys-apps/systemd -resolved
-net-proxy/mihomo tproxy
+dev-libs/v2ray-rules-dat-bin geoip geosite
 app-emulation/libvirt zfs
 app-emulation/virt-manager -gui

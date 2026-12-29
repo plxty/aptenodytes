@@ -10,9 +10,6 @@ in
     options edns0 trust-ad
     search ${domain}
   '';
-  environment.etc."systemd/system-preset/02-dnsmasq.preset".text = ''
-    enable dnsmasq.service
-  '';
 
   services.dnsmasq = {
     enable = true;
@@ -37,7 +34,7 @@ in
       ];
       interface = [ lan "lo" ];
       resolv-file = "/etc/ppp/resolv.conf";
-      server = [ proxy.dns "223.5.5.5" "119.29.29.29" ];
+      server = [ "127.0.0.1#${toString proxy.dnsPort}" "223.5.5.5" "119.29.29.29" ];
     };
   };
 }

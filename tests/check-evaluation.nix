@@ -13,7 +13,7 @@ let
     succeeds = value: (builtins.tryEval (builtins.deepSeq value true)).success;
   };
   results = test ./evaluation.nix // test ./networkd-evaluation.nix
-    // test ./router-evaluation.nix // test ./portage-evaluation.nix;
+    // test ./router-evaluation.nix // test ./mihomo-evaluation.nix // test ./portage-evaluation.nix;
   failures = lib.attrNames (lib.filterAttrs (_: passed: !passed) results);
 in
 if failures != [ ] then throw "Failed evaluation checks: ${lib.concatStringsSep ", " failures}"

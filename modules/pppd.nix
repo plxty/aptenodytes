@@ -1,6 +1,6 @@
 # Reuse upstream PPP options, peer generation and service hardening. Override
 # only NixOS-specific runtime assumptions and the existing ridgeni differences.
-{ config, lib, pkgs, nixpkgs, ... }:
+{ config, lib, pkgs, ... }:
 let
   cfg = config.services.pppd;
   peers = builtins.filter (peer: peer.enable) (builtins.attrValues cfg.peers);
@@ -9,8 +9,6 @@ let
     builtins.match "[a-zA-Z0-9_.-]+" name != null && name != "." && name != "..";
 in
 {
-  imports = [ (nixpkgs + "/nixos/modules/services/networking/pppd.nix") ];
-
   options.services.pppd.peers = lib.mkOption {
     type = lib.types.attrsOf (lib.types.submodule ({ config, ... }: {
       options = {

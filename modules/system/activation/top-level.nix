@@ -1,4 +1,4 @@
-{ config, lib, nixpkgs, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 let
   inherit (lib) mkOption types;
   inherit (config.system) build;
@@ -16,8 +16,6 @@ let
   '';
 in
 {
-  imports = [ (nixpkgs + "/nixos/modules/system/build.nix") ];
-
   options.system = {
     name = mkOption {
       type = types.strMatching "[a-zA-Z0-9._+-]+";

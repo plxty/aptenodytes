@@ -10,5 +10,4 @@ CONFIG_PROTECT_MASK="
 	/etc/portage/repos.conf/aptenodytes.conf
 	/etc/fstab
 	/etc/resolv.conf
-	/etc/mihomo
 "

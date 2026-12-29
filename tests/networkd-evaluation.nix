@@ -41,12 +41,15 @@ in
     && !(networkd.manifest.files ? "etc/systemd/system/systemd-networkd.service");
   networkdNativeSockets = networkd.manifest.files ? "etc/systemd/system/systemd-networkd.socket.d/overrides.conf"
     && networkd.manifest.files ? "etc/systemd/system/systemd-networkd-varlink-metrics.socket.d/overrides.conf";
-  networkdVendorAlias = networkd.manifest.links."etc/systemd/system/dbus-org.freedesktop.network1.service"
-    == "/usr/lib/systemd/system/systemd-networkd.service";
-  networkdVendorEnablement = networkd.manifest.links."etc/systemd/system/multi-user.target.wants/systemd-networkd.service"
-    == "/usr/lib/systemd/system/systemd-networkd.service";
+  networkdVendorEnablement = networkd.manifest.systemd.enable == [
+    "systemd-networkd-varlink-metrics.socket"
+    "systemd-networkd-wait-online.service"
+    "systemd-networkd.service"
+    "systemd-networkd.socket"
+  ];
   networkdVendorMask = masked.manifest.files."etc/systemd/system/systemd-networkd-wait-online.service" == "/dev/null"
-    && !(masked.manifest.files ? "etc/systemd/system/systemd-networkd-wait-online.service.d/overrides.conf");
+    && !(masked.manifest.files ? "etc/systemd/system/systemd-networkd-wait-online.service.d/overrides.conf")
+    && !(builtins.elem "systemd-networkd-wait-online.service" masked.manifest.systemd.enable);
   networkdLinkWithoutDaemon = linkOnly.manifest.files ? "usr/lib/systemd/network/30-test.link"
     && linkOnly.manifest.vendorUnits == [ ] && linkOnly.manifest.services == { };
   networkdNoEtcDuplicates = !(networkd.manifest.files ? "etc/systemd/network/50-lo.network");

@@ -5,6 +5,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -36,11 +37,7 @@ def store_path(store, logical):
     return store / relative
 
 
-def entries(generation):
-    store = generation.parent
-    manifest = json.loads((generation / "manifest.json").read_text())
-    if manifest["schema"] != 1 or manifest["kind"] != "system":
-        raise ValueError("expected a schema-1 system configuration")
+def entries(store, manifest):
     modes = manifest.get("modes", {})
     for name, source in sorted(manifest["files"].items()):
         if source.startswith("/nix/store/"):
@@ -96,13 +93,31 @@ def config_update(path, value, mode):
     return path.with_name(f"._cfg{last + 1:04d}_{path.name}"), "queue"
 
 
+def systemd_commands(root, plan):
+    if not isinstance(plan, dict):
+        raise TypeError("expected a systemd plan object")
+    # Apply explicit disables last: a vendor unit can enable others via Also=.
+    for verb in ("enable", "disable"):
+        units = plan.get(verb, [])
+        if not isinstance(units, list) or not all(
+            re.fullmatch(r"[a-zA-Z0-9@%:_.\\-]+\.[a-z]+", unit) for unit in units
+        ):
+            raise ValueError(f"invalid systemd {verb} list")
+        if units:
+            yield ["systemctl", f"--root={root}", "--no-reload", verb, "--", *units]
+
+
 def switch(generation, root, action):
     if action != "dry-activate" and generation.parent != root / "nix/store":
         raise ValueError("build the system in the target's Nix store before installing")
 
+    manifest = json.loads((generation / "manifest.json").read_text())
+    if manifest["schema"] != 1 or manifest["kind"] != "system":
+        raise ValueError("expected a schema-1 system configuration")
+    commands = list(systemd_commands(root, manifest.get("systemd", {})))
     changes = []
     installed = pending = 0
-    for name, value, mode in entries(generation):
+    for name, value, mode in entries(generation.parent, manifest):
         if not name.startswith(("etc/", "usr/lib/systemd/network/")):
             raise ValueError(f"unexpected profile destination: {name}")
         path = destination(root, name)
@@ -125,6 +140,8 @@ def switch(generation, root, action):
             changes.append((name, value, mode))
 
     if action != "switch":
+        for command in commands:
+            print(*command)
         return
 
     # Keep each installed generation alive: copied units reference store helpers
@@ -151,6 +168,9 @@ def switch(generation, root, action):
     if pending:
         print(f"Pending updates: {pending}. Run dispatch-conf on the target.")
 
+    for command in commands:
+        subprocess.run(command, check=True)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -169,7 +189,13 @@ def main():
             raise ValueError(f"not a directory: {root}")
         generation = Path(__file__).resolve().parents[1]
         switch(generation, root, args.action)
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        subprocess.CalledProcessError,
+    ) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
 
 

@@ -6,7 +6,7 @@ import subprocess
 from collections import defaultdict
 from pathlib import Path
 
-from artifact import FIXTURES, UNIT_DIR, VENDOR_DIR, Artifact, ini, parser
+from artifact import FIXTURES, UNIT_DIR, Artifact, ini, parser
 from networkd import check_networkd
 
 # Router configuration files and their native service drop-ins.
@@ -21,14 +21,11 @@ def check_pppd(artifact, standalone):
     peer_name = "etc/ppp/peers/ppp-wan"
     service = "pppd@ppp-wan.service"
     unit_name = UNIT_DIR + service
-    enablement = UNIT_DIR + "multi-user.target.wants/" + service
-    assert artifact.links[enablement] == "../" + service
+    assert service in artifact.enabled
     assert service in artifact.manifest["services"]
-    preset = "etc/systemd/system-preset/01-pppd.preset"
-    assert artifact.text(preset) == f"enable {service}\n"
     if standalone:
-        assert set(artifact.files) == {peer_name, unit_name, preset}
-        assert set(artifact.links) == {enablement}
+        assert set(artifact.files) == {peer_name, unit_name}
+        assert artifact.enabled == {service}
         assert set(artifact.manifest["services"]) == {service}
 
     peer = artifact.physical(artifact.files[peer_name])
@@ -51,6 +48,40 @@ def check_pppd(artifact, standalone):
     assert "LD_PRELOAD" not in unit_text and "NIX_REDIRECTS" not in unit_text
     assert "/run/current-system" not in unit_text
     print("PASS: PPP peer, ridgeni unit, native helper, trigger and enablement")
+
+
+def check_mihomo(artifact, standalone):
+    service = "mihomo.service"
+    dropin = UNIT_DIR + service + ".d/overrides.conf"
+    assert service in artifact.manifest["vendorUnits"]
+    assert UNIT_DIR + service not in artifact.names
+    assert service in artifact.enabled
+    unit = ini(artifact.text(dropin))
+    assert unit["Install"] == [{"WantedBy": ["multi-user.target"]}]
+    assert not any(unit.get("Service", [])), "inherit Gentoo's service settings"
+
+    file = "etc/mihomo/config.yaml"
+    (trigger,) = unit["Unit"][0]["X-Reload-Triggers"]
+    assert artifact.physical(trigger).read_text() == artifact.files[file]
+    triggers = artifact.manifest["services"][service]["reloadTriggers"]
+    assert triggers == [artifact.files[file]]
+    policy = artifact.text(file)
+    assert "tproxy-port: 7892\n" in policy and "listen: :1053\n" in policy
+    assert "fake-ip-range: 198.18.0.0/15\n" in policy
+    assert "DOMAIN-SUFFIX,xas.is,real-ip" in policy
+    assert "path: ./proxy-default.yaml" in policy
+    assert "password:" not in policy
+    data = {
+        "etc/mihomo/GeoIP.dat": "/usr/share/geoip/loyalsoldier.dat",
+        "etc/mihomo/GeoSite.dat": "/usr/share/geosite/loyalsoldier.dat",
+    }
+    assert data.items() <= artifact.files.items()
+    assert {p for p in artifact.names if p.startswith("etc/mihomo/")} == {file, *data}
+    if standalone:
+        assert set(artifact.files) == {file, *data, dropin}
+        assert artifact.enabled == {service}
+        assert set(artifact.manifest["services"]) == {service}
+    print("PASS: native Mihomo drop-in, public policy, geodata and external provider")
 
 
 def dnsmasq_settings(text):
@@ -97,30 +128,21 @@ def check_config(artifact, target, standalone):
         assert "nftables-store.service" not in artifact.manifest["services"]
     else:
         assert not commands, commands
-    link = UNIT_DIR + "multi-user.target.wants/" + service
-    if target == "sysctl":
-        assert link not in artifact.names  # Native static unit.
-    else:
-        assert artifact.links[link] == VENDOR_DIR + service
+    assert (service in artifact.enabled) == (target != "sysctl")
     expected_files = {file, dropin}
     if target == "dnsmasq":
-        preset = "etc/systemd/system-preset/02-dnsmasq.preset"
-        assert artifact.text(preset) == "enable dnsmasq.service\n"
         assert artifact.text("etc/resolv.conf").splitlines()[1:] == [
             "nameserver 127.0.0.1",
             "options edns0 trust-ad",
             "search xas.is",
         ]
-        expected_files.update({preset, "etc/resolv.conf"})
+        expected_files.add("etc/resolv.conf")
     elif target == "nftables":
-        preset = "etc/systemd/system-preset/03-nftables.preset"
-        assert artifact.text(preset) == (
-            "disable nftables-store.service\nenable nftables-load.service\n"
-        )
-        expected_files.add(preset)
+        assert artifact.disabled == {"nftables-store.service"}
+        assert unit["Install"] == [{"WantedBy": ["basic.target"]}]
     if standalone:
         assert set(artifact.files) == expected_files
-        assert set(artifact.links) == (set() if target == "sysctl" else {link})
+        assert artifact.enabled == (set() if target == "sysctl" else {service})
         assert set(artifact.manifest["services"]) == {service}
     print(f"PASS: {file} matches Gentoo; native {service} and trigger")
 
@@ -128,13 +150,15 @@ def check_config(artifact, target, standalone):
 def main():
     cli = parser(__doc__)
     cli.add_argument(
-        "--target", choices=["*", "pppd", "networkd", *CONFIGS], default="*"
+        "--target", choices=["*", "pppd", "mihomo", "networkd", *CONFIGS], default="*"
     )
     args = cli.parse_args()
     artifact = Artifact(args)
     standalone = args.target != "*"
     if args.target in ("*", "pppd"):
         check_pppd(artifact, standalone)
+    if args.target in ("*", "mihomo"):
+        check_mihomo(artifact, standalone)
     for name in CONFIGS:
         if args.target in ("*", name):
             check_config(artifact, name, standalone)

@@ -99,9 +99,12 @@ class SwitchTests(unittest.TestCase):
         return result
 
     def test_preview_does_not_touch_target(self):
+        self.manifest["systemd"] = {"enable": ["example.service"]}
+        self.stub("systemctl", "exit 1")
         self.build(self.work / "cache/aptenodytes/nix")
         result = self.burn("--dry-run")
         self.assertIn("create 0400 /etc/router.rules", result.stdout)
+        self.assertIn("enable -- example.service", result.stdout)
         self.assertEqual(list(self.root.iterdir()), [])
         self.assertEqual(self.log.read_text(), "nix\n")
 
@@ -124,6 +127,57 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(os.readlink(pin), "/nix/store/gentoo-system-evil")
         self.assertIn("Installed 0 changes", self.burn("--switch-only").stdout)
         self.assertEqual(self.log.read_text(), "nix\nnix\n")
+
+    def test_systemctl_installs_vendor_and_local_units_offline(self):
+        unit = "[Service]\nExecStart=/usr/bin/true\n[Install]\nWantedBy=multi-user.target\n"
+        vendor = self.root / "usr/lib/systemd/system"
+        vendor.mkdir(parents=True)
+        (vendor / "example.service").write_text(unit + "Alias=alias.service\n")
+        (vendor / "old.service").write_text(unit)
+        (vendor / "multi-user.target").write_text("[Unit]\nDescription=Test\n")
+        system = self.root / "etc/systemd/system"
+        wants = system / "multi-user.target.wants"
+        wants.mkdir(parents=True)
+        old = wants / "old.service"
+        old.symlink_to("/usr/lib/systemd/system/old.service")
+        self.manifest["files"]["etc/systemd/system/local@sample.service"] = (
+            "/nix/store/unit"
+        )
+        self.manifest["systemd"] = {
+            "enable": ["example.service", "local@sample.service"],
+            "disable": ["old.service"],
+        }
+        self.build(self.root)
+        (self.root / "nix/store/unit").write_text(unit)
+        for _ in range(2):
+            self.burn("--switch-only")
+            self.assertFalse(old.is_symlink())
+            self.assertTrue((wants / "local@sample.service").is_symlink())
+            self.assertTrue((wants / "example.service").is_symlink())
+            self.assertTrue((system / "alias.service").is_symlink())
+
+    def test_systemctl_failure_fails_switch_after_install(self):
+        self.manifest["systemd"] = {"enable": ["example.service"]}
+        self.stub(
+            "systemctl",
+            """
+            test -f "$TARGET/etc/router.rules"
+            echo "$*" >> "$LOG"
+            exit 1
+            """,
+        )
+        self.build(self.root)
+        self.burn("--switch", success=False)
+        self.assertEqual(
+            self.log.read_text().splitlines()[-1],
+            f"--root={self.root} --no-reload enable -- example.service",
+        )
+
+    def test_invalid_unit_rejected_before_install(self):
+        self.manifest["systemd"] = {"enable": ["../other.service"]}
+        self.build(self.root)
+        self.burn("--switch-only", success=False)
+        self.assertFalse((self.root / "etc").exists())
 
     def test_preview_and_queue_conflict_once_even_with_yes(self):
         self.build(self.work / "cache/aptenodytes/nix")
@@ -210,8 +264,11 @@ class SwitchTests(unittest.TestCase):
         self.assertFalse((self.work / "router.conf").exists())
 
     def test_failed_world_does_not_switch(self):
+        self.manifest["systemd"] = {"enable": ["example.service"]}
+        self.stub("systemctl", 'echo systemctl >> "$LOG"')
         self.build(self.root)
         self.burn("--switch", world_exit=1, success=False)
+        self.assertNotIn("systemctl", self.log.read_text())
         self.assertEqual((self.root / "etc/router.conf").read_text(), "portage\n")
         self.assertFalse((self.root / "etc/._cfg0001_router.conf").exists())
         self.assertFalse((self.root / "etc/router.rules").exists())

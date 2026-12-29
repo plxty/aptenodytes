@@ -1,4 +1,4 @@
-{ router, ... }:
+{ config, lib, router, ... }:
 let
   inherit (router) lan wan proxy;
   nat = family: ''
@@ -17,10 +17,7 @@ let
   '';
 in
 {
-  environment.etc."systemd/system-preset/03-nftables.preset".text = ''
-    disable nftables-store.service
-    enable nftables-load.service
-  '';
+  systemd.disabledUnits = lib.mkIf config.networking.nftables.enable [ "nftables-store.service" ];
 
   networking.nftables = {
     enable = true;
@@ -42,7 +39,7 @@ in
           chain prerouting {
               type filter hook prerouting priority mangle;
               ip daddr @proxy-set meta l4proto { tcp, udp } mark set ${proxy.mark} \
-                  tproxy ip to ${proxy.endpoint} counter
+                  tproxy ip to 127.0.0.1:${toString proxy.tproxyPort} counter
           }
       }
 
