@@ -18,7 +18,7 @@ let
     derivationArgs.__structuredAttrs = true;
   };
   script = pkgs.writeShellScriptBin "native-script" "printf native-script";
-  sourceArtifact = api.mkSystem {
+  sourceSystem = api.gentooSystem {
     inherit pkgs;
     modules = [{ environment.etc.provider.source = ./fixtures/provider; }];
   };
@@ -31,6 +31,6 @@ pkgs.runCommand "aptenodytes-native-builders-check" { } ''
   test "$(cat ${structuredText})" = 'structured text'
   test -x ${pkgs.lib.getExe script}
   test "$(${pkgs.lib.getExe script})" = native-script
-  test "$(cat ${sourceArtifact.artifact}/etc/provider)" = noauth
+  test "$(cat ${sourceSystem.config.system.build.toplevel}/etc/provider)" = noauth
   mkdir -p "$out"
 ''

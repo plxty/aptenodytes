@@ -1,7 +1,7 @@
-{ lib, pkgs, evil, succeeds, system }:
+{ lib, pkgs, components, succeeds, system }:
 let
-  networkd = system [ evil.networkd ];
-  router = system (builtins.attrValues evil);
+  networkd = system [ components.networkd ];
+  router = system [ ../profiles/iglu/evil ];
   enabled = { systemd.network.enable = true; };
   masked = system [ enabled { systemd.network.wait-online.enable = false; } ];
   linkOnly = system [{
@@ -15,7 +15,7 @@ let
   } ];
   replacement = pkgs.writeText "replacement-network" "[Match]\nName=replacement\n";
   customTrigger = pkgs.writeText "custom-trigger" "changed";
-  overridden = system [ evil.networkd {
+  overridden = system [ components.networkd {
     environment.etc."systemd/network/50-lo.network".source = lib.mkForce replacement;
     systemd.services.systemd-networkd.reloadTriggers = [ customTrigger ];
   } ];

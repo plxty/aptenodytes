@@ -1,0 +1,237 @@
+"""Exercise burn and the real installer with disposable stores and fake Portage."""
+
+import json
+import os
+import stat
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+SWITCH = REPO / "modules/system/activation/switch-to-configuration.py"
+
+
+class SwitchTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        self.root = self.work / "target"
+        self.root.mkdir()
+        self.log = self.work / "log"
+        self.log.touch()
+        self.manifest = {
+            "schema": 1,
+            "kind": "system",
+            "files": {
+                "etc/router.conf": "/nix/store/config",
+                "etc/router.rules": "/nix/store/rules",
+                "etc/systemd/system/disabled.service": "/dev/null",
+            },
+            "links": {
+                "etc/native": "/usr/lib/vendor",
+                "etc/relative": "router.conf",
+            },
+            "modes": {"etc/router.rules": "0400"},
+        }
+        self.stub(
+            "nix",
+            """
+            test "$3" = build
+            test "$4" = '..#gentooConfigurations."evil".config.system.build.toplevel'
+            echo nix >> "$LOG"
+            echo /nix/store/gentoo-system-evil
+            """,
+        )
+        self.stub("rsync", 'echo rsync >> "$LOG"')
+        self.stub(
+            "arch-chroot",
+            """
+            test "$1" = "$TARGET"
+            shift
+            echo "$*" >> "$LOG"
+            case "$1" in
+                emerge)
+                    if [[ $* == *'@world' ]]; then
+                        echo portage > "$TARGET/etc/router.conf"
+                        echo update > "$TARGET/etc/._cfg0000_router.conf"
+                        exit "$WORLD_EXIT"
+                    fi ;;
+                passwd) echo "$3 P" ;;
+            esac
+            """,
+        )
+
+    def stub(self, name, body):
+        path = self.work / name
+        path.write_text(f"#!/usr/bin/env bash\nset -eu\n{body}\n")
+        path.chmod(0o755)
+
+    def build(self, root):
+        store = root / "nix/store"
+        generation = store / "gentoo-system-evil"
+        (generation / "bin").mkdir(parents=True)
+        command = generation / "bin/switch-to-configuration"
+        command.write_bytes(b"#!/usr/bin/python3 -I\n" + SWITCH.read_bytes())
+        command.chmod(0o755)
+        (generation / "manifest.json").write_text(json.dumps(self.manifest))
+        (store / "config").write_text("from Nix\n")
+        (store / "rules").write_text("rules\n")
+
+    def burn(self, *flags, profile="evil", world_exit=0, success=True):
+        result = subprocess.run(
+            [REPO / "scripts/burn.sh", *flags, profile, "target"],
+            cwd=self.work,
+            env={
+                "PATH": f"{self.work}:/usr/bin:/bin",
+                "LOG": str(self.log),
+                "TARGET": str(self.root),
+                "XDG_CACHE_HOME": str(self.work / "cache"),
+                "WORLD_EXIT": str(world_exit),
+            },
+            text=True,
+            check=False,
+            capture_output=True,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode == 0, success, result)
+        return result
+
+    def test_preview_does_not_touch_target(self):
+        self.build(self.work / "cache/aptenodytes/nix")
+        result = self.burn("--dry-run")
+        self.assertIn("create 0400 /etc/router.rules", result.stdout)
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertEqual(self.log.read_text(), "nix\n")
+
+    def test_switch_only_copies_pins_and_is_idempotent(self):
+        self.build(self.root)
+        self.burn("--switch-only")
+        config = self.root / "etc/router.conf"
+        self.assertFalse(config.is_symlink())
+        self.assertEqual(config.read_text(), "from Nix\n")
+        self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o644)
+        self.assertEqual(
+            stat.S_IMODE((self.root / "etc/router.rules").stat().st_mode), 0o400
+        )
+        for name, target in self.manifest["links"].items():
+            self.assertEqual(os.readlink(self.root / name), target)
+        self.assertEqual(
+            os.readlink(self.root / "etc/systemd/system/disabled.service"), "/dev/null"
+        )
+        pin = self.root / "nix/var/nix/gcroots/aptenodytes/gentoo-system-evil"
+        self.assertEqual(os.readlink(pin), "/nix/store/gentoo-system-evil")
+        self.assertIn("Installed 0 changes", self.burn("--switch-only").stdout)
+        self.assertEqual(self.log.read_text(), "nix\nnix\n")
+
+    def test_preview_and_queue_conflict_once_even_with_yes(self):
+        self.build(self.work / "cache/aptenodytes/nix")
+        self.build(self.root)
+        etc = self.root / "etc"
+        etc.mkdir()
+        current = etc / "router.rules"
+        current.write_text("custom")
+        update = etc / "._cfg0000_router.rules"
+        self.assertIn(f"as /etc/{update.name}", self.burn("--dry-run").stdout)
+        self.assertEqual(list(etc.iterdir()), [current])
+
+        result = self.burn("--switch-only", "--yes")
+        self.assertIn("dispatch-conf", result.stdout)
+        self.assertEqual(current.read_text(), "custom")
+        self.assertEqual(update.read_text(), "rules\n")
+        self.assertEqual(stat.S_IMODE(update.stat().st_mode), 0o400)
+        self.assertEqual((etc / "router.conf").read_text(), "from Nix\n")
+        again = self.burn("--switch-only")
+        self.assertIn("Installed 0 changes", again.stdout)
+        self.assertIn("dispatch-conf", again.stdout)
+        self.assertEqual(list(etc.glob("._cfg*")), [update])
+
+    def test_only_latest_pending_update_counts(self):
+        name = "usr/lib/systemd/network/50-lo.network"
+        self.manifest["files"][name] = "/nix/store/config"
+        self.build(self.root)
+        network = self.root / "usr/lib/systemd/network"
+        network.mkdir(parents=True)
+        (network / "50-lo.network").write_text("local")
+        (network / "._cfg0001_50-lo.network").write_text("from Nix\n")
+        (network / "._cfg0005_50-lo.network").write_text("edited")
+        (network / "._cfg9999_50-lo.network.bak").write_text("backup")
+        self.burn("--switch-only")
+        self.assertEqual((network / "50-lo.network").read_text(), "local")
+        self.assertEqual((network / "._cfg0005_50-lo.network").read_text(), "edited")
+        self.assertEqual(
+            (network / "._cfg0006_50-lo.network").read_text(), "from Nix\n"
+        )
+
+    def test_conflicting_links_are_not_followed_or_overwritten(self):
+        self.build(self.root)
+        outside = self.work / "external"
+        outside.write_text("keep")
+        etc = self.root / "etc"
+        etc.mkdir()
+        (etc / "router.conf").symlink_to(outside)
+        (etc / "native").symlink_to("missing")
+        self.burn("--switch-only")
+        self.assertEqual(outside.read_text(), "keep")
+        self.assertEqual((etc / "router.conf").readlink(), outside)
+        self.assertEqual((etc / "._cfg0000_router.conf").read_text(), "from Nix\n")
+        self.assertEqual(os.readlink(etc / "native"), "missing")
+        self.assertEqual(os.readlink(etc / "._cfg0000_native"), "/usr/lib/vendor")
+        self.burn("--switch-only")
+        self.assertFalse((etc / "._cfg0001_native").is_symlink())
+
+    def test_permission_only_difference_is_reported_not_queued(self):
+        self.build(self.root)
+        current = self.root / "etc/router.rules"
+        current.parent.mkdir()
+        current.write_text("rules\n")
+        current.chmod(0o600)
+        self.assertIn("0400 /etc/router.rules", self.burn("--switch-only").stderr)
+        self.assertEqual(stat.S_IMODE(current.stat().st_mode), 0o600)
+        self.assertFalse(list(current.parent.glob("._cfg*")))
+
+    def test_exhausted_numbers_fail_before_writing(self):
+        self.build(self.root)
+        etc = self.root / "etc"
+        etc.mkdir()
+        (etc / "router.rules").write_text("custom")
+        (etc / "._cfg9999_router.rules").write_text("older")
+        result = self.burn("--switch-only", success=False)
+        self.assertIn("dispatch-conf", result.stderr)
+        self.assertFalse((etc / "router.conf").exists())
+        self.assertFalse((etc / "._cfg10000_router.rules").exists())
+
+    def test_symlinked_parent_is_rejected_before_burn(self):
+        self.build(self.root)
+        (self.root / "etc").symlink_to(self.work)
+        self.burn("--switch", success=False)
+        self.assertEqual(self.log.read_text(), "nix\n")
+        self.assertFalse((self.work / "router.conf").exists())
+
+    def test_failed_world_does_not_switch(self):
+        self.build(self.root)
+        self.burn("--switch", world_exit=1, success=False)
+        self.assertEqual((self.root / "etc/router.conf").read_text(), "portage\n")
+        self.assertFalse((self.root / "etc/._cfg0001_router.conf").exists())
+        self.assertFalse((self.root / "etc/router.rules").exists())
+
+    def test_switch_queues_after_portage_update(self):
+        self.build(self.root)
+        etc = self.root / "etc"
+        etc.mkdir()
+        (etc / "router.conf").write_text("custom")
+        self.burn("--switch")
+        self.assertIn("emerge -va -uND @world", self.log.read_text())
+        self.assertEqual((etc / "router.conf").read_text(), "portage\n")
+        self.assertEqual((etc / "._cfg0000_router.conf").read_text(), "update\n")
+        self.assertEqual((etc / "._cfg0001_router.conf").read_text(), "from Nix\n")
+
+    def test_plain_burn_does_not_require_nix(self):
+        self.burn("--yes")
+        self.assertNotIn("nix", self.log.read_text())
+        self.assertIn("emerge -uND @world", self.log.read_text())
+
+    def test_prefix_switch_rejected_before_build(self):
+        self.burn("--switch", profile="twenty", success=False)
+        self.assertEqual(self.log.read_text(), "")

@@ -54,7 +54,7 @@ in
     (lib.mkIf nftables.enable (vendorConfig {
       unit = "nftables-load";
       file = "nftables.rules.d/00-route.rules";
-      contents.text = nftables.ruleset;
+      contents = { text = nftables.ruleset; mode = "0400"; };
       service = {
         wantedBy = [ "multi-user.target" ];
         serviceConfig.ExecStart = [ "" "/usr/libexec/nftables/nftables.sh load ${rulesSave}" ];

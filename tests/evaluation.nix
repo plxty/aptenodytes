@@ -1,6 +1,6 @@
-{ lib, pkgs, evil, succeeds, system }:
+{ lib, pkgs, components, succeeds, system }:
 let
-  ppp = evil.pppd;
+  ppp = components.pppd;
   pppd = system [ ppp ];
   manual = system [{
     services.pppd = {

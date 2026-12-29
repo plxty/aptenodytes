@@ -1,6 +1,6 @@
-{ lan, gateway, wan, proxy, macs }:
-{ lib, ... }:
+{ lib, router, ... }:
 let
+  inherit (router) lan gateway wan proxy macs;
   link = index: mac: lib.nameValuePair "${toString (30 + index)}-eth${toString index}" {
     matchConfig.MACAddress = mac;
     linkConfig = {

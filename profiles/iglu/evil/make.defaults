@@ -1,5 +1,9 @@
 IGLU_ID="evil.xas.is"
 
+# Let dispatch-conf find networkd updates and review the router files masked by triplet.
+CONFIG_PROTECT="/usr/lib/systemd/network"
+CONFIG_PROTECT_MASK="-/etc/dnsmasq.conf -/etc/ppp/peers -/etc/nftables.rules.d"
+
 # note to match mihomo config.yaml, don't want to manage mihomo here, as it's not
 # a "network", more like a "service", the network should focus only on infra (?)
 IGLU_NETWORK="

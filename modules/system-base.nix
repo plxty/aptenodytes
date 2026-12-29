@@ -1,25 +1,14 @@
-# Shared configuration interfaces for native files and upstream unit rendering.
-# No NixOS package installation, boot, users, or activation modules are loaded.
-{ config, lib, pkgs, utils, ... }:
+# Shared host configuration and upstream systemd unit rendering.
+{ config, lib, utils, ... }:
 let
   inherit (lib) mkOption types;
   option = type: default: mkOption { inherit type default; };
   systemd = utils.systemdUtils;
-  etcFile = types.submodule ({ name, config, ... }: {
-    options = {
-      text = option (types.nullOr types.lines) null;
-      source = mkOption {
-        type = types.path;
-        description = "Generated configuration file or an explicit source.";
-      };
-    };
-    config.source = lib.mkIf (config.text != null)
-      (lib.mkDefault (pkgs.writeText (lib.strings.sanitizeDerivationName (baseNameOf name)) config.text));
-  });
 in
 {
   options = {
-    environment.etc = option (types.attrsOf etcFile) { };
+    networking.hostName = option types.str "";
+    networking.domain = option (types.nullOr types.str) null;
     systemd = {
       enableStrictShellChecks = option types.bool false;
       globalEnvironment = option (types.attrsOf (types.nullOr types.str)) { };

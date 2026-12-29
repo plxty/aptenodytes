@@ -1,5 +1,6 @@
-{ lan, wan, proxy }:
+{ router, ... }:
 let
+  inherit (router) lan wan proxy;
   nat = family: ''
     table ${family} nat {
         chain pre {

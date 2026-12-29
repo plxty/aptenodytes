@@ -1,9 +1,15 @@
-{ api, pkgs, evil }:
+{ api, pkgs, components }:
 let
   inherit (pkgs) lib;
   test = path: import path {
-    inherit lib pkgs evil;
-    system = modules: api.mkSystem { inherit pkgs modules; };
+    inherit lib pkgs components;
+    system = modules:
+      let inherit (api.gentooSystem { inherit pkgs modules; }) config;
+      in {
+        inherit config;
+        manifest = config.system.configurationManifest;
+        artifact = config.system.build.toplevel;
+      };
     succeeds = value: (builtins.tryEval (builtins.deepSeq value true)).success;
   };
   results = test ./evaluation.nix // test ./networkd-evaluation.nix // test ./router-evaluation.nix;

@@ -11,6 +11,7 @@ let
   # unknown instead of falling back to a second package manager.
   pkgs = builders // nativePackages // {
     inherit lib system nativePackage;
+    runtimePython = python;
     buildPackages = pkgs;
     # The upstream dnsmasq renderer only needs the pure format and writeText.
     formats.keyValue = (import (nixpkgs + "/pkgs/pkgs-lib/formats/key-value") {

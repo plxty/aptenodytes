@@ -1,25 +1,12 @@
 { nixpkgs }:
 let
   lib = import (nixpkgs + "/lib");
-  mkSystem = { pkgs, modules ? [ ], name ? "aptenodytes-system-config" }:
-    import ./eval-config.nix { inherit lib nixpkgs pkgs modules name; };
+  mkPkgs = args: import ../pkgs/top-level ({
+    # The lock pins module sources, not the host tools used by native builders.
+    toolchainId = "gentoo-native-v1";
+  } // args // { inherit lib nixpkgs; });
 in
 {
-  inherit mkSystem;
-  mkPkgs = args: import ../pkgs/top-level (args // { inherit lib nixpkgs; });
-
-  # Evaluate the full profile together so module merges and destination checks
-  # apply across components. The individual packages are independent builds.
-  mkProfilePackages = { name, pkgs, components }:
-    let
-      build = package: modules: (mkSystem {
-        inherit pkgs modules;
-        name = "aptenodytes-${package}";
-      }).artifact;
-    in
-    { ${name} = build name (builtins.attrValues components); }
-    // lib.mapAttrs' (component: module:
-      let package = "${name}-${component}";
-      in lib.nameValuePair package (build package [ module ])
-    ) components;
+  inherit mkPkgs;
+  gentooSystem = import ./eval-config.nix { inherit lib nixpkgs mkPkgs; };
 }

@@ -1,29 +1,16 @@
-{ lib, nixpkgs, pkgs, modules, name }:
-let
-  utils = import (nixpkgs + "/nixos/lib/utils.nix") {
-    inherit lib pkgs;
-    config = evaluated.config;
-  };
-  evaluated = lib.evalModules {
-    specialArgs = { inherit pkgs utils nixpkgs; };
-    modules = [
-      (nixpkgs + "/nixos/modules/misc/meta.nix")
-      (nixpkgs + "/nixos/modules/misc/assertions.nix")
-      ../modules/system-base.nix
-      ../modules/pppd.nix
-      ../modules/networkd.nix
-      ../modules/router.nix
-    ] ++ modules;
-  };
-  failed = builtins.filter (item: !item.assertion) evaluated.config.assertions;
-  config =
-    if failed == [ ] then lib.showWarnings evaluated.config.warnings evaluated.config
-    else throw ("Configuration assertions failed:\n" +
-      lib.concatMapStringsSep "\n" (item: item.message) failed);
-  manifest = import ./system-manifest.nix { inherit lib config; };
-in
+{ lib, nixpkgs, mkPkgs }:
 {
-  inherit config manifest;
-  inherit (evaluated) options;
-  artifact = pkgs.configurationTree { inherit name manifest; };
+  system ? "x86_64-linux",
+  pkgs ? mkPkgs { inherit system; },
+  modules,
+  specialArgs ? { },
+}:
+# Use the NixOS evaluator (including extendModules), but not its package set,
+# boot stack or activation scripts. Gentoo supplies the native executables.
+import (nixpkgs + "/nixos/lib/eval-config.nix") {
+  inherit lib modules;
+  system = null;
+  baseModules = import ../modules/module-list.nix { inherit nixpkgs; };
+  extraModules = [ { _module.args.pkgs = pkgs; } ];
+  specialArgs = { inherit nixpkgs; modulesPath = toString ../modules; } // specialArgs;
 }

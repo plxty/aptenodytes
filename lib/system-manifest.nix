@@ -20,8 +20,9 @@ let
   networkDestinations = lib.mapAttrs' (name: _:
     lib.nameValuePair "systemd/network/${name}" "usr/lib/systemd/network/${name}"
   ) config.systemd.network.units;
+  destination = name: networkDestinations.${name} or "etc/${name}";
   etcFiles = lib.mapAttrsToList (name: file: {
-    ${networkDestinations.${name} or "etc/${name}"} = reference file.source;
+    ${destination name} = reference file.source;
   }) config.environment.etc;
   unitFiles = map (unit: {
     ${"etc/systemd/system/${unit.name}" + lib.optionalString (unit.enable && isVendor unit.name) ".d/overrides.conf"} =
@@ -46,6 +47,9 @@ in
   kind = "system";
   inherit vendorUnits;
   files = mergeOwned (etcFiles ++ unitFiles);
+  # Store objects are read-only. These modes apply to installed copies only.
+  modes = lib.mapAttrs' (name: file: lib.nameValuePair (destination name) file.mode)
+    (lib.filterAttrs (_: file: file.mode != "0644") config.environment.etc);
   links = mergeOwned (lib.concatMap unitLinks units);
   services = mergeOwned (lib.mapAttrsToList (_: service: {
     ${service.name} = {

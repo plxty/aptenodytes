@@ -1,4 +1,4 @@
-{ lib, pkgs, evil, succeeds, system }:
+{ lib, pkgs, components, succeeds, system }:
 let
   disabled = system [{
     boot.kernel.sysctl."net.ipv4.conf.all.forwarding" = null;
@@ -14,7 +14,7 @@ let
     };
   }];
   replacement = pkgs.writeText "replacement-dnsmasq" "port=0\n";
-  overridden = system [ evil.dnsmasq {
+  overridden = system [ components.dnsmasq {
     environment.etc."dnsmasq.conf".source = replacement;
     systemd.services.dnsmasq.restartTriggers = [ "/etc/hosts" ];
   } ];
@@ -36,7 +36,7 @@ in
   nftablesEmptyRulesetRejected = !(succeeds (system [{
     networking.nftables = { enable = true; ruleset = " \n"; };
   }]).artifact.drvPath);
-  nftablesLoaderCanBeMasked = (system [ evil.nftables {
+  nftablesLoaderCanBeMasked = (system [ components.nftables {
     systemd.services.nftables-load.enable = false;
   } ]).manifest.files."etc/systemd/system/nftables-load.service" == "/dev/null";
 }

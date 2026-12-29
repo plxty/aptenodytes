@@ -1,4 +1,8 @@
-{ hostName, domain, lan, gateway, wan, servers, dhcpRange }:
+{ config, router, ... }:
+let
+  inherit (config.networking) hostName domain;
+  inherit (router) lan gateway wan dhcpRange proxy;
+in
 {
   services.dnsmasq = {
     enable = true;
@@ -23,7 +27,7 @@
       ];
       interface = [ lan "lo" ];
       resolv-file = "/etc/ppp/resolv.conf";
-      server = servers;
+      server = [ proxy.dns "223.5.5.5" "119.29.29.29" ];
     };
   };
 }

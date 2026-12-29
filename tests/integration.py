@@ -1,4 +1,4 @@
-"""Compare an evil profile package with gen-network.py without activation."""
+"""Compare an evil configuration tree with gen-network.py without activation."""
 
 import os
 import shlex
@@ -15,12 +15,7 @@ CONFIGS = {
     "dnsmasq": ("etc/dnsmasq.conf", "dnsmasq.service"),
     "nftables": ("etc/nftables.rules.d/00-route.rules", "nftables-load.service"),
 }
-TARGETS = {
-    "evil": "*",
-    "evil-pppd": "pppoe",
-    "evil-networkd": "networkd",
-    **{f"evil-{name}": name for name in CONFIGS},
-}
+TARGETS = ["pppoe", "networkd", *CONFIGS]
 
 
 def check_pppd(artifact, repo, reference, standalone):
@@ -119,13 +114,13 @@ def check_config(artifact, target, reference, standalone):
 
 def main():
     cli = parser(__doc__)
-    cli.add_argument("--package", choices=TARGETS, default="evil")
+    cli.add_argument("--target", choices=["*", *TARGETS], default="*")
     cli.add_argument(
         "--allow-extra", action="store_true", help="Allow other components in the tree."
     )
     args = cli.parse_args()
     artifact = Artifact(args)
-    target = TARGETS[args.package]
+    target = args.target
     combined = target == "*"
     standalone = not (combined or args.allow_extra)
     if combined:
@@ -133,7 +128,7 @@ def main():
             ["/usr/bin/python3", args.repo / "scripts/gen-network.py", "--list"],
             text=True,
         ).splitlines()
-        assert targets == sorted(set(TARGETS.values()) - {"*"}), targets
+        assert targets == sorted(TARGETS), targets
     reference = baseline(args.repo, target)
     if combined or target == "pppoe":
         check_pppd(artifact, args.repo, reference.pop("ppp-wan"), standalone)

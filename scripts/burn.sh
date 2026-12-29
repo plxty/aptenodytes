@@ -17,39 +17,65 @@ dirname_n() {
 	fi
 }
 
-# [--opts...] [iglu_id] [eprefix]
 IGLU_ID="$(hostname)"
-EPREFIX="$(dirname_n 3 "$(which emerge 2>/dev/null || echo "/")")"
+EPREFIX="$(dirname_n 3 "$(command -v emerge || echo /)")"
 YES=false
-while [[ "${1:-}" != "" ]]; do
-	case "${1}" in
-	"--help") die "${0} [--yes] [IGLU_ID|${IGLU_ID}] [EPREFIX|${EPREFIX}] [-- ...]" ;;
-	"--yes") YES=true ;;
-	"--")
-		shift 1
-		break
+SWITCH=false
+ONLY=false
+DRY_RUN=false
+positional=()
+while (( $# )); do
+	case "$1" in
+	--help)
+		cat <<EOF
+Usage: $0 [options] [IGLU_ID] [EPREFIX] [-- command ...]
+  --yes          skip emerge confirmation
+  --switch       build the Gentoo system, burn, then install its configuration
+  --switch-only  build and install without running the Gentoo burn
+  --dry-run      build and preview the switch; no burn or target changes
+Defaults: IGLU_ID=$IGLU_ID EPREFIX=$EPREFIX. Switching does not restart services.
+Conflicting updates are left as ._cfgNNNN_* for dispatch-conf in the target.
+EOF
+		exit 0
 		;;
-	"-"*) die "Unsupported argument ${1}" ;;
-	*)
-		if [[ "${EPREFIX}" != "" ]]; then
-			IGLU_ID="${EPREFIX}"
-		fi
-		EPREFIX="${1}"
-		;;
+	--yes) YES=true ;;
+	--switch) SWITCH=true ;;
+	--switch-only) SWITCH=true; ONLY=true ;;
+	--dry-run) SWITCH=true; ONLY=true; DRY_RUN=true ;;
+	--) shift; break ;;
+	-*) die "Unsupported argument $1" ;;
+	*) positional+=("$1") ;;
 	esac
-	shift 1
+	shift
 done
+case ${#positional[@]} in
+0) ;;
+1)
+	if [[ ${positional[0]} == */* || ${positional[0]} == . ]]; then
+		EPREFIX=${positional[0]}
+	else
+		IGLU_ID=${positional[0]}
+	fi
+	;;
+2) IGLU_ID=${positional[0]}; EPREFIX=${positional[1]} ;;
+*) die "Expected [IGLU_ID] [EPREFIX]" ;;
+esac
+if "$ONLY" && (( $# )); then die "Cannot run a command with --switch-only or --dry-run"; fi
+EPREFIX="$(realpath "${EPREFIX}")"
+if [[ ! -d $EPREFIX ]]; then die "Missing target directory: $EPREFIX"; fi
 
 # bring in guse or other stuffs:
 cd "$(dirname "${BASH_SOURCE[0]}")"
+# shellcheck disable=SC2034
 EAPI="8"
 EXPORT_FUNCTIONS() {
 	:
 }
+# shellcheck disable=SC1091
 source ../eclass/dirty-deeds.eclass
 
 # check if is a prefix or gentoo install
-if [[ ! -e "../profiles/iglu/${IGLU_ID}" ]]; then
+if [[ ! $IGLU_ID =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ || ! -f "../profiles/iglu/${IGLU_ID}/parent" ]]; then
 	die "Invalid IGLU_ID: ${IGLU_ID}"
 fi
 USE="${USE:-} "
@@ -60,14 +86,59 @@ case "$(awk '$2 == "'"iglu/${IGLU_ID}"'" {print $1}' ../profiles/profiles.desc)"
 "arm64-macos") USE+="prefix-guest " ;;
 esac
 
-# sanity eprefix "/" -> "" to looks better:
-EPREFIX="$(realpath "${EPREFIX}")"
+# An empty EPREFIX means the live root to erun.
 if [[ "${EPREFIX}" == "/" ]]; then
 	if guse prefix; then
 		die "Invalid EPREFIX: / for prefix"
 	else
 		EPREFIX=
 	fi
+fi
+
+build_system() {
+	local store=local store_root=$EPREFIX output
+	local toplevel="..#gentooConfigurations.\"$IGLU_ID\".config.system.build.toplevel"
+	if guse prefix || [[ ! -f ../profiles/iglu/$IGLU_ID/default.nix ]]; then
+		die "No native Nix switch for $IGLU_ID"
+	fi
+	if "$DRY_RUN"; then
+		# Preview from a user-owned store, never the destination store.
+		store_root="${XDG_CACHE_HOME:-$HOME/.cache}/aptenodytes/nix"
+		store=$store_root
+	elif [[ -n $EPREFIX ]]; then
+		# The installed service units contain absolute /nix/store references.
+		[[ ! -L $EPREFIX/nix ]] || die "Refusing a symlinked target Nix store"
+		store=$EPREFIX
+	elif (( EUID != 0 )); then
+		die "Installing on / requires root; use --dry-run to preview"
+	fi
+
+	# Keep a temporary GC root while Portage runs. The switch pins installed
+	# generations in the target store before writing any configuration.
+	SWITCH_TMP=$(mktemp -d)
+	trap 'rm -f "$SWITCH_TMP/result"; rmdir "$SWITCH_TMP"' EXIT
+	echo ">>> Building Gentoo system for $IGLU_ID..."
+	output=$(nix --extra-experimental-features 'nix-command flakes' build "$toplevel" \
+		--store "$store" --out-link "$SWITCH_TMP/result" --print-out-paths --no-write-lock-file \
+		--option sandbox true --option sandbox-fallback false \
+		--option sandbox-paths '/usr /bin=/usr/bin /sbin=/usr/bin /lib=/usr/lib /lib64=/usr/lib64')
+	[[ $output =~ ^/nix/store/[a-z0-9][a-zA-Z0-9._+-]*$ ]] || die "Expected one Nix store output"
+	SWITCH_CMD=("$store_root$output/bin/switch-to-configuration" --root "${EPREFIX:-/}")
+	[[ -x ${SWITCH_CMD[0]} ]] || die "Missing switch-to-configuration in $output"
+}
+
+if "$SWITCH"; then
+	build_system
+	if "$DRY_RUN"; then
+		"${SWITCH_CMD[@]}" dry-activate
+		exit 0
+	elif "$ONLY"; then
+		"${SWITCH_CMD[@]}" switch
+		exit 0
+	fi
+	# Validate destinations before the burn. Recompute pending updates after
+	# emerge, which may have created its own ._cfg files.
+	"${SWITCH_CMD[@]}" check >/dev/null
 fi
 
 # for many users:
@@ -162,6 +233,11 @@ if [[ "${*}" != "" ]]; then
 else
 	echo ">>> Burning for ${IGLU_ID} in ${EPREFIX:-here}..."
 	erun emerge -uND @world
+fi
+
+# Portage still owns some of these paths. Install last, never after a failed burn.
+if "$SWITCH"; then
+	"${SWITCH_CMD[@]}" switch
 fi
 
 # setting password if needed:
