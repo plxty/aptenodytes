@@ -30,10 +30,11 @@ while (( $# )); do
 		cat <<EOF
 Usage: $0 [options] [IGLU_ID] [EPREFIX] [-- command ...]
   --yes          skip emerge confirmation
-  --switch       build the Gentoo system, burn, then install its configuration
-  --switch-only  build and install without running the Gentoo burn
+  --switch       stage kernel inputs, burn, then install the system configuration
+  --switch-only  install without a burn; does not rebuild existing UKIs
   --dry-run      build and preview the switch; no burn or target changes
 Defaults: IGLU_ID=$IGLU_ID EPREFIX=$EPREFIX.
+Mount the target root and its /efi ESP for the UKI profile.
 Switching sets boot enablement with systemctl --root, without starting or reloading services.
 Conflicting updates are left as ._cfgNNNN_* for dispatch-conf in the target.
 EOF
@@ -137,11 +138,10 @@ if "$SWITCH"; then
 		"${SWITCH_CMD[@]}" switch
 		exit 0
 	fi
-	# Validate destinations before the burn. Recompute pending updates after
-	# emerge, which may have created its own ._cfg files.
-	"${SWITCH_CMD[@]}" check >/dev/null
+	# Validate before the burn and stage only what a kernel build consumes.
+	"${SWITCH_CMD[@]}" prepare-boot
 elif [[ -f ../profiles/iglu/$IGLU_ID/default.nix ]]; then
-	echo "!!! Portage alone no longer installs $IGLU_ID network configuration. Use --switch or run --switch-only afterwards." >&2
+	echo "!!! Portage alone does not install $IGLU_ID boot or network configuration. Use --switch or run --switch-only before building a UKI." >&2
 fi
 
 # for many users:
@@ -238,7 +238,7 @@ else
 	erun emerge -uND @world
 fi
 
-# Portage still owns some of these paths. Install last, never after a failed burn.
+# Install the loader and remaining files only after a successful burn.
 if "$SWITCH"; then
 	"${SWITCH_CMD[@]}" switch
 fi

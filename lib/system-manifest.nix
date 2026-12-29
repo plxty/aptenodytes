@@ -10,6 +10,7 @@ let
   # Unlike toString on a path, interpolation copies a literal source into
   # the store and preserves its dependency context for the artifact's closure.
   reference = value: if builtins.isPath value then "${value}" else toString value;
+  inherit (config.boot) loader;
   units = builtins.attrValues config.systemd.units;
   vendorUnits = lib.unique config.systemd.additionalUpstreamSystemUnits;
   isVendor = name: builtins.elem name vendorUnits;
@@ -33,7 +34,12 @@ in
   schema = 1;
   kind = "system";
   inherit vendorUnits;
-  files = mergeOwned (etcFiles ++ unitFiles);
+  files = mergeOwned (etcFiles ++ unitFiles ++ lib.optional loader.systemd-boot.enable {
+    "efi/loader/loader.conf" = reference config.system.build.loaderConfig;
+  });
+  boot = lib.optionalAttrs loader.systemd-boot.enable {
+    systemdBoot = { inherit (loader.efi) efiSysMountPoint canTouchEfiVariables; };
+  };
   # Store objects are read-only. These modes apply to installed copies only.
   modes = lib.mapAttrs' (name: file: lib.nameValuePair (destination name) file.mode)
     (lib.filterAttrs (_: file: file.mode != "0644") config.environment.etc);

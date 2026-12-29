@@ -1,4 +1,3 @@
-sys-apps/systemd -resolved
 dev-libs/v2ray-rules-dat-bin geoip geosite
 app-emulation/libvirt zfs
 app-emulation/virt-manager -gui

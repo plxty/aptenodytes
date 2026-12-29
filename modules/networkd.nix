@@ -43,7 +43,6 @@ in
         sockets = option types.attrs { };
         storePaths = option (types.listOf types.str) [ ];
       };
-      kernelModules = option (types.listOf types.str) [ ];
       network = {
         enable = option (types.enum [ false ]) false;
         flushBeforeStage2 = option types.bool false;

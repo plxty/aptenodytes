@@ -11,11 +11,11 @@ SLOT="0"
 BDEPEND="!prefix? ( sys-fs/genfstab )"
 
 # we need a clang for darwin platforms, in bootstrap stage:
-# and ensures package patches, kernel configs, etc. etc. are ready
+# Kernel configuration is staged by switch-to-configuration before emerge.
 RDEPEND="
 	sys-apps/portage:ridgeni
 	arm64-macos? ( llvm-core/clang )
-	!prefix? ( sys-kernel/installkernel:ridgeni )
+	!prefix? ( sys-kernel/installkernel:0 )
 "
 S="${T}"
 

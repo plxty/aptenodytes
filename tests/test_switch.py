@@ -98,6 +98,115 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(result.returncode == 0, success, result)
         return result
 
+    def boot_profile(self):
+        self.manifest["boot"] = {
+            "systemdBoot": {"efiSysMountPoint": "/efi", "canTouchEfiVariables": True}
+        }
+        self.manifest["files"].update(
+            {
+                "etc/kernel/cmdline": "/nix/store/cmdline",
+                "etc/kernel/config.d/0000-local.config": "/nix/store/fragment",
+                "efi/loader/loader.conf": "/nix/store/loader.conf",
+            }
+        )
+        self.build(self.root)
+        store = self.root / "nix/store"
+        (store / "cmdline").write_text("root=PARTUUID=@ROOT_PARTUUID@ rw\n")
+        (store / "fragment").write_text("CONFIG_EFI_ZBOOT=y\n")
+        (store / "loader.conf").write_text("timeout 2\n")
+        (self.root / "efi").mkdir()
+        self.stub(
+            "findmnt",
+            """
+            case "$*" in
+                "-n -o FSTYPE --mountpoint $TARGET/efi") echo vfat ;;
+                "-n -o PARTUUID --mountpoint $TARGET") echo 01234567-89ab-cdef-0123-456789abcdef ;;
+                *) exit 1 ;;
+            esac
+            """,
+        )
+        self.stub(
+            "bootctl",
+            """
+            test "$1" = --esp-path=/efi
+            test "$2" = "--root=$TARGET"
+            test "$3" = --install-source=image
+            test "$4" = --variables=no
+            test -f "$TARGET/efi/loader/loader.conf"
+            echo "bootctl $5" >> "$LOG"
+            case "$5" in
+                is-installed) test -e "$TARGET/efi/installed" ;;
+                install) touch "$TARGET/efi/installed" ;;
+                *) exit 2 ;;
+            esac
+            """,
+        )
+
+    def test_kernel_inputs_before_emerge_and_bootctl_after_success(self):
+        self.boot_profile()
+        self.stub(
+            "arch-chroot",
+            """
+            test "$1" = "$TARGET"
+            test "$(<"$TARGET/etc/kernel/cmdline")" = \
+                'root=PARTUUID=01234567-89ab-cdef-0123-456789abcdef rw'
+            grep -qx 'CONFIG_EFI_ZBOOT=y' "$TARGET/etc/kernel/config.d/0000-local.config"
+            if [[ $* == *'@world' ]]; then
+                test ! -e "$TARGET/efi/loader/loader.conf"
+                test ! -e "$TARGET/etc/router.conf"
+                echo world >> "$LOG"
+            fi
+            if [[ $2 == passwd ]]; then echo "$4 P"; fi
+            """,
+        )
+        self.burn("--switch")
+        self.assertEqual(
+            self.log.read_text().splitlines(),
+            ["nix", "rsync", "world", "bootctl is-installed", "bootctl install"],
+        )
+        loader = self.root / "efi/loader/loader.conf"
+        self.assertEqual(loader.read_text(), "timeout 2\n")
+        loader.chmod(0o700)  # Simulate fixed VFAT permissions.
+        repeat = self.burn("--switch-only")
+        self.assertIn("Installed 0 changes", repeat.stdout)
+        self.assertNotIn("Mode differs", repeat.stderr)
+        self.assertEqual(self.log.read_text().count("bootctl install"), 1)
+        loader.write_text("timeout 10\n")
+        self.burn("--switch-only")
+        self.assertEqual(loader.read_text(), "timeout 10\n")
+        update = loader.with_name("._cfg0000_loader.conf")
+        self.assertEqual(update.read_text(), "timeout 2\n")
+        update.chmod(0o700)
+        self.burn("--switch-only")
+        self.assertFalse(loader.with_name("._cfg0001_loader.conf").exists())
+
+    def test_failed_world_does_not_install_loader(self):
+        self.boot_profile()
+        self.burn("--switch", world_exit=1, success=False)
+        self.assertTrue((self.root / "etc/kernel/cmdline").is_file())
+        self.assertFalse((self.root / "efi/loader").exists())
+        self.assertNotIn("bootctl", self.log.read_text())
+
+    def test_pending_kernel_input_stops_before_emerge(self):
+        self.boot_profile()
+        cmdline = self.root / "etc/kernel/cmdline"
+        cmdline.parent.mkdir(parents=True)
+        cmdline.write_text("custom\n")
+        result = self.burn("--switch", success=False)
+        self.assertIn("dispatch-conf", result.stdout)
+        self.assertEqual(cmdline.read_text(), "custom\n")
+        self.assertTrue(cmdline.with_name("._cfg0000_cmdline").is_file())
+        self.assertEqual(self.log.read_text(), "nix\n")
+
+    def test_missing_esp_or_root_partuuid_fails_before_writing(self):
+        self.boot_profile()
+        for output in ("exit 1", "echo ext4", "echo vfat"):
+            self.stub("findmnt", output)
+            self.burn("--switch", success=False)
+            self.assertFalse((self.root / "etc").exists())
+            self.assertFalse(list((self.root / "efi").iterdir()))
+        self.assertEqual(self.log.read_text(), "nix\nnix\nnix\n")
+
     def test_preview_does_not_touch_target(self):
         self.manifest["systemd"] = {"enable": ["example.service"]}
         self.stub("systemctl", "exit 1")

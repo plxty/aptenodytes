@@ -86,11 +86,64 @@ def config_update(path, value, mode):
     last = max(numbers, default=-1)
     if last >= 0:
         previous = path.with_name(f"._cfg{last:04d}_{path.name}")
-        if status(previous, value, mode) == "keep":
+        if status(previous, value, mode) in ("keep", "mode"):
             return previous, "pending"
     if last == 9999:
         raise ValueError(f"no update slots left for {path}; run dispatch-conf first")
     return path.with_name(f"._cfg{last + 1:04d}_{path.name}"), "queue"
+
+
+def mount_field(path, field):
+    # --target would silently fall back to the host filesystem for an
+    # unmounted chroot or ESP. Require the exact mount point instead.
+    result = subprocess.run(
+        ["findmnt", "-n", "-o", field, "--mountpoint", path],
+        text=True,
+        stdout=subprocess.PIPE,
+        check=False,
+    )
+    if result.returncode or not result.stdout.strip():
+        raise ValueError(f"cannot determine {field} for mount point {path}")
+    return result.stdout.strip()
+
+
+def kernel_cmdline(root, template):
+    token = b"@ROOT_PARTUUID@"
+    if token not in template:
+        return template
+    partuuid = mount_field(root, "PARTUUID")
+    if not re.fullmatch(
+        r"[0-9a-f]{8}-(?:[0-9a-f]{2}|(?:[0-9a-f]{4}-){3}[0-9a-f]{12})",
+        partuuid,
+        re.IGNORECASE,
+    ):
+        raise ValueError(f"invalid root PARTUUID for {root}")
+    return template.replace(token, partuuid.encode("ascii"))
+
+
+def bootctl_command(root, loader, preview):
+    if loader["efiSysMountPoint"] != "/efi":
+        raise ValueError("systemd-boot requires /efi")
+    esp = directory(root, "efi")
+    if not preview and mount_field(esp, "FSTYPE") != "vfat":
+        raise ValueError(f"expected a mounted FAT EFI system partition at {esp}")
+    command = ["bootctl", "--esp-path=/efi"]
+    if root != Path("/"):
+        # Never use host boot binaries or alter host firmware for another root.
+        command += [f"--root={root}", "--install-source=image", "--variables=no"]
+    elif not loader["canTouchEfiVariables"]:
+        command.append("--variables=no")
+    return command
+
+
+def install_bootloader(command):
+    probe = subprocess.run(
+        [*command, "is-installed"], stdout=subprocess.DEVNULL, check=False
+    )
+    if probe.returncode == 1:
+        subprocess.run([*command, "install"], check=True)
+    else:
+        probe.check_returncode()
 
 
 def systemd_commands(root, plan):
@@ -115,22 +168,44 @@ def switch(generation, root, action):
     if manifest["schema"] != 1 or manifest["kind"] != "system":
         raise ValueError("expected a schema-1 system configuration")
     commands = list(systemd_commands(root, manifest.get("systemd", {})))
+    loader = manifest.get("boot", {}).get("systemdBoot")
+    preview = action == "dry-activate"
+    bootctl = bootctl_command(root, loader, preview) if loader else None
+    prepare = action == "prepare-boot"
     changes = []
     installed = pending = 0
     for name, value, mode in entries(generation.parent, manifest):
-        if not name.startswith(("etc/", "usr/lib/systemd/network/")):
+        on_esp = name == "efi/loader/loader.conf"
+        if on_esp:
+            if not bootctl or mode is None:
+                raise ValueError("loader.conf requires systemd-boot and a file source")
+        elif not name.startswith(("etc/", "usr/lib/systemd/network/")):
             raise ValueError(f"unexpected profile destination: {name}")
         path = destination(root, name)
+        if name == "etc/kernel/cmdline" and mode is not None:
+            if preview and b"@ROOT_PARTUUID@" in value:
+                print(f"Resolve root PARTUUID from {root} for /{name} at switch time")
+                if os.path.lexists(path):
+                    continue  # The template cannot be compared until resolved.
+            else:
+                value = kernel_cmdline(root, value)
         change = status(path, value, mode)
+        if on_esp and change == "mode":
+            change = "keep"  # FAT modes are fixed by the mount options.
         detail = (
             f"{mode:04o} /{name}" if mode is not None else f"link /{name} -> {value}"
         )
-        if change == "create":
-            installed += 1
-        elif change == "conflict":
+        if change == "conflict":
             update, change = config_update(path, value, mode)
             name = str(update.relative_to(root))
             detail += f" as /{name}"
+        # Validate every destination before the burn, but only publish inputs
+        # needed by kernel-build.eclass and kernel-install before emerge.
+        if prepare and not name.startswith("etc/kernel/"):
+            continue
+        if change == "create":
+            installed += 1
+        elif change in ("queue", "pending"):
             pending += 1
         elif change == "mode":
             # dispatch-conf discards updates whose contents are identical.
@@ -139,9 +214,13 @@ def switch(generation, root, action):
         if change in ("create", "queue"):
             changes.append((name, value, mode))
 
-    if action != "switch":
+    if action in ("check", "dry-activate"):
+        if bootctl:
+            print(*bootctl, "install (if absent)")
         for command in commands:
             print(*command)
+        return
+    if prepare and not changes and not pending:
         return
 
     # Keep each installed generation alive: copied units reference store helpers
@@ -155,6 +234,12 @@ def switch(generation, root, action):
     for name, value, mode in changes:
         path = destination(root, name)
         path.parent.mkdir(parents=True, exist_ok=True)
+        # FAT has neither hard links nor POSIX permissions. Use exclusive
+        # creation on the ESP, including for dispatch-conf updates.
+        if name.startswith("efi/loader/"):
+            with path.open("xb") as output:
+                output.write(value)
+            continue
         # Publish without overwriting a file or symlink created since preflight.
         with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
             staged = Path(tmp) / "new"
@@ -168,6 +253,14 @@ def switch(generation, root, action):
     if pending:
         print(f"Pending updates: {pending}. Run dispatch-conf on the target.")
 
+    if any(name.startswith("etc/kernel/") for name, _, _ in changes):
+        print("Rebuild sys-kernel/gentoo-kernel to apply changes to existing UKIs.")
+    if prepare:
+        if pending:
+            raise ValueError("resolve pending kernel inputs before building a UKI")
+        return
+    if bootctl:
+        install_bootloader(bootctl)
     for command in commands:
         subprocess.run(command, check=True)
 
@@ -176,8 +269,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "action",
-        choices=("switch", "dry-activate", "check"),
-        help="install, preview, or validate destinations before a burn",
+        choices=("switch", "dry-activate", "check", "prepare-boot"),
+        help="install, preview, check, or stage kernel inputs before emerge",
     )
     parser.add_argument(
         "--root", type=Path, default=Path("/"), help="Gentoo root (default: /)"

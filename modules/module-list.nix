@@ -1,9 +1,8 @@
 { lib, nixpkgs }:
 let
   nixos = path: nixpkgs + "/nixos/modules/${path}.nix";
-  # Keep the full interface and imports of modules whose implementation owns
-  # NixOS kernel defaults, firewall or resolver state. Those definitions are
-  # not dormant just because Gentoo supplies a different service.
+  # Retain declarations and imports, not NixOS-specific effects (kernel
+  # builds, bootloader installation, kernel defaults, firewall, resolver).
   interface = name:
     let
       path = nixos name;
@@ -19,17 +18,24 @@ map nixos [
   "misc/extra-arguments"
   "misc/meta"
   "system/build"
+  "system/boot/loader/loader"
   "system/boot/networkd"
   "services/networking/pppd"
   "services/networking/mihomo"
 ] ++ map interface [
   "config/sysctl"
+  "system/boot/kernel"
+  "system/boot/loader/efi"
+  "system/boot/loader/systemd-boot/systemd-boot"
   "services/networking/dnsmasq"
   "services/networking/nftables"
 ] ++ [
   ./system-base.nix
   ./config/portage.nix
   ./services/networking/mihomo.nix
+  { _module.args.kernelConfigModule = nixos "system/boot/kernel_config"; }
+  ./system/boot/kernel.nix
+  ./system/boot/loader/systemd-boot.nix
   ./system/etc/etc.nix
   ./system/activation/top-level.nix
   ./system/activation/switchable-system.nix

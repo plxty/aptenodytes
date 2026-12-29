@@ -1,5 +1,4 @@
-# Boot and native network services; Nix supplies the router configuration.
-*sys-apps/systemd:ridgeni
+# Native network services; Nix supplies the router configuration.
 *net-dialup/ppp:0
 *net-dns/dnsmasq:0
 *net-firewall/nftables:0

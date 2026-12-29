@@ -131,6 +131,7 @@ def check_config(artifact, target, standalone):
     assert (service in artifact.enabled) == (target != "sysctl")
     expected_files = {file, dropin}
     if target == "dnsmasq":
+        assert "systemd-resolved.service" in artifact.disabled
         assert artifact.text("etc/resolv.conf").splitlines()[1:] == [
             "nameserver 127.0.0.1",
             "options edns0 trust-ad",
@@ -138,7 +139,7 @@ def check_config(artifact, target, standalone):
         ]
         expected_files.add("etc/resolv.conf")
     elif target == "nftables":
-        assert artifact.disabled == {"nftables-store.service"}
+        assert "nftables-store.service" in artifact.disabled
         assert unit["Install"] == [{"WantedBy": ["basic.target"]}]
     if standalone:
         assert set(artifact.files) == expected_files
@@ -147,14 +148,40 @@ def check_config(artifact, target, standalone):
     print(f"PASS: {file} matches Gentoo; native {service} and trigger")
 
 
+def check_boot(artifact, standalone):
+    cmdline = "etc/kernel/cmdline"
+    config = "etc/kernel/config.d/0000-localmod.config"
+    loader = "efi/loader/loader.conf"
+    assert artifact.text(cmdline) == (
+        "root=PARTUUID=@ROOT_PARTUUID@ rootflags=subvol=@gentoo rw\n"
+    )
+    baseline = (FIXTURES / "0000-localmod.config").read_text().splitlines()
+    assert artifact.text(config).splitlines() == sorted(
+        line for line in baseline if line.startswith("CONFIG_")
+    )
+    assert artifact.text(loader) == (FIXTURES / "loader.conf").read_text()
+    assert artifact.manifest["boot"]["systemdBoot"] == {
+        "efiSysMountPoint": "/efi",
+        "canTouchEfiVariables": False,
+    }
+    if standalone:
+        assert artifact.names == {cmdline, config, loader}
+        assert not artifact.enabled and not artifact.disabled
+    print("PASS: Gentoo kernel command line, localmod fragment and UKI loader")
+
+
 def main():
     cli = parser(__doc__)
     cli.add_argument(
-        "--target", choices=["*", "pppd", "mihomo", "networkd", *CONFIGS], default="*"
+        "--target",
+        choices=["*", "boot", "pppd", "mihomo", "networkd", *CONFIGS],
+        default="*",
     )
     args = cli.parse_args()
     artifact = Artifact(args)
     standalone = args.target != "*"
+    if args.target in ("*", "boot"):
+        check_boot(artifact, standalone)
     if args.target in ("*", "pppd"):
         check_pppd(artifact, standalone)
     if args.target in ("*", "mihomo"):

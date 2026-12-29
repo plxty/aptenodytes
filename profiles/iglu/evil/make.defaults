@@ -1,5 +1,5 @@
 IGLU_ID="evil.xas.is"
 
-# Include the native networkd directory and local resolver in dispatch-conf.
-CONFIG_PROTECT="/usr/lib/systemd/network"
+# Include the ESP loader, native networkd files and resolver in dispatch-conf.
+CONFIG_PROTECT="/efi/loader /usr/lib/systemd/network"
 CONFIG_PROTECT_MASK="-/etc/resolv.conf"

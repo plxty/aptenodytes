@@ -5,7 +5,7 @@ let
   systemBuilder = ''
     mkdir "$out"
     printf '%s' ${lib.escapeShellArg pkgs.system} > "$out/system"
-    for dir in etc usr; do
+    for dir in etc usr efi; do
       if [ -d "${build.etc}/$dir" ]; then
         ln -s "${build.etc}/$dir" "$out/$dir"
       fi

@@ -1,5 +1,6 @@
 {
   imports = [
+    ./boot.nix
     ./dnsmasq.nix
     ./mihomo.nix
     ./networkd.nix

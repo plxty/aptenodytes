@@ -1,11 +1,11 @@
 # linux
-*sys-kernel/installkernel:ridgeni
+*sys-kernel/installkernel:0
 *sys-kernel/gentoo-kernel
 
 # hardware
 *sys-apps/lm-sensors
 
 # administrator
-*sys-apps/systemd
+*sys-apps/systemd:0
 *app-admin/sudo:ridgeni
 *net-misc/openssh:ridgeni

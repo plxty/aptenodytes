@@ -9,8 +9,8 @@ let
     modules = [ { system.switch.enable = false; } ];
   };
 
-  # Test the network modules independently as well as in the complete host.
-  names = [ "dnsmasq" "mihomo" "networkd" "nftables" "pppd" "sysctl" ];
+  # Test components independently as well as in the complete host.
+  names = [ "boot" "dnsmasq" "mihomo" "networkd" "nftables" "pppd" "sysctl" ];
   components = lib.genAttrs names (name: {
     imports = [ ../profiles/iglu/evil ];
     disabledModules = map (other: ../profiles/iglu/evil + "/${other}.nix") (lib.remove name names);
@@ -37,6 +37,7 @@ lib.mapAttrs' checkComponent components // {
     test "$(cat ${toplevel}/system)" = ${pkgs.system}
     test "$(readlink ${toplevel}/etc)" = ${etc}/etc
     test "$(readlink ${toplevel}/usr)" = ${etc}/usr
+    test "$(readlink ${toplevel}/efi)" = ${etc}/efi
     cmp ${toplevel}/manifest.json ${etc}/manifest.json
     test ! -e ${withoutSwitch.config.system.build.toplevel}/bin/switch-to-configuration
     mkdir target
