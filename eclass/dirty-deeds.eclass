@@ -15,25 +15,6 @@ if [[ -z ${_DIRTY_DEEDS_ECLASS:-} ]]; then
 		return 1
 	}
 
-	pkg_profile() {
-		local single=false
-		while [[ "${1:-}" != "" ]]; do
-			case "${1}" in
-			"--single")
-				# means the package isn't relies on other...
-				single=true
-				shift 1
-				;;
-			esac
-		done
-
-		echo 'SLOT="ridgeni"'
-		echo DESCRIPTION="${CATEGORY}/${PN}:${SLOT}"
-		if ! "${single}"; then
-			echo "RDEPEND+=' >${CATEGORY}/${P}'"
-		fi
-	}
-
 	userinsinto() {
 		export __E_USERINSDESTTREE="${1}"
 	}
@@ -91,5 +72,5 @@ if [[ -z ${_DIRTY_DEEDS_ECLASS:-} ]]; then
 	_DIRTY_DEEDS_ECLASS=1
 fi
 
-# MUST outisde:
+# Export the phase for each inheriting ebuild, outside the include guard.
 EXPORT_FUNCTIONS src_prepare

@@ -230,6 +230,14 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [])
         self.assertEqual(self.log.read_text(), "nix\n")
 
+    def test_reject_home_manifest(self):
+        self.manifest["kind"] = "home"
+        self.build(self.root)
+        result = self.burn("--switch-only", success=False)
+        self.assertIn("expected a schema-1 system configuration", result.stderr)
+        self.assertFalse((self.root / "etc").exists())
+        self.assertFalse((self.root / "var/lib/aptenodytes/installed.json").exists())
+
     def test_switch_only_copies_pins_and_is_idempotent(self):
         self.build(self.root)
         self.burn("--switch-only")

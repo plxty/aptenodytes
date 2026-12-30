@@ -1,11 +1,10 @@
-{ lib, nixpkgs }:
+{ lib, nixpkgs, home-manager, kind }:
 let
   nixos = path: nixpkgs + "/nixos/modules/${path}.nix";
   # Retain the complete interface and imports, but not the module's
-  # NixOS installation logic. Gentoo adapters consume the options they need.
-  interface = name:
+  # installation logic. Gentoo adapters consume the options they need.
+  interface = path:
     let
-      path = nixos name;
       module = import path;
     in lib.mirrorFunctionArgs module (args: (module args) // {
       _file = path;
@@ -13,15 +12,22 @@ let
       config = { };
     });
 in
-map nixos [
+[
+  (import ./home-manager.nix { inherit nixpkgs home-manager interface; })
+] ++ map nixos [
   "misc/assertions"
-  "misc/extra-arguments"
   "misc/meta"
+] ++ lib.optionals (kind == "native") ([
+  # Keep the native wrapper's options without its systemd activation.
+  # Its common.nix import shares the adapted module's key above.
+  (interface (home-manager + "/nixos/default.nix"))
+] ++ map nixos [
+  "misc/extra-arguments"
   "system/build"
   "system/boot/loader/loader"
   "system/boot/networkd"
   "services/networking/pppd"
-] ++ map interface [
+] ++ map (name: interface (nixos name)) [
   "config/iproute2"
   "config/sysctl"
   "config/users-groups"
@@ -58,4 +64,4 @@ map nixos [
   ./system/etc/etc.nix
   ./system/activation/top-level.nix
   ./system/activation/switchable-system.nix
-]
+])

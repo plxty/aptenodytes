@@ -7,8 +7,13 @@
 *sys-apps/ripgrep
 *sys-apps/fd
 *app-shells/zoxide
-*dev-python/xonsh:ridgeni
-*app-editors/helix:ridgeni
+*dev-python/xonsh:0
+*dev-python/xontrib-fzf-completions
+*app-editors/helix:0
+*dev-util/ruff
+*dev-python/python-lsp-server
+*dev-util/bash-language-server
+*dev-util/shellcheck-bin
 *dev-util/codex-bin
 *dev-util/pi-coding-agent-bin
 *sys-apps/moreutils

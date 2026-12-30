@@ -1,3 +1,6 @@
+# Helix uses the system clangd on Darwin.
+*llvm-core/clang
+
 # mostly for kernel development:
 *app-containers/podman
 *dev-util/crash

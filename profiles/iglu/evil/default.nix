@@ -12,6 +12,12 @@
     ./sysctl.nix
   ];
 
+  home-manager.users.byte = {
+    imports = [ ../../superego/byte/home.nix ];
+    home.homeDirectory = "/home/byte";
+    home.stateVersion = "26.11";
+  };
+
   networking = {
     hostName = "evil";
     domain = "xas.is";

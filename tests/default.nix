@@ -43,6 +43,8 @@ lib.mapAttrs' checkComponent components // {
     test -z "$(ls -A target)"
     /usr/bin/python3 -B -m unittest discover -s ${./..}/tests -p test_switch.py
   '';
+  home-evaluation = import ./home-evaluation.nix { inherit api evil; };
+  home-files = import ./home-files.nix { inherit api pkgs evil; };
   native-builders = import ./builders.nix { inherit api pkgs; };
   evaluation = import ./check-evaluation.nix { inherit api pkgs components; };
 }

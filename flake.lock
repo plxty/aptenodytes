@@ -1,5 +1,20 @@
 {
   "nodes": {
+    "home-manager": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798600324,
+        "narHash": "sha256-vrKkGYfUm3oPQJMbPNaSaJgMY5vc8FnmfkAmEY7L2Bc=",
+        "rev": "8f0de8fd48aba2406b21f8b00e989374415726c8",
+        "type": "git",
+        "url": "https://github.com/nix-community/home-manager"
+      },
+      "original": {
+        "rev": "8f0de8fd48aba2406b21f8b00e989374415726c8",
+        "type": "git",
+        "url": "https://github.com/nix-community/home-manager"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1798598994,
@@ -16,6 +31,7 @@
     },
     "root": {
       "inputs": {
+        "home-manager": "home-manager",
         "nixpkgs": "nixpkgs"
       }
     }

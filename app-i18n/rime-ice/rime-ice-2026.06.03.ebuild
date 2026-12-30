@@ -1,7 +1,9 @@
 EAPI="8"
 
 inherit dirty-deeds
-eval "$(pkg_profile --single)"
+
+DESCRIPTION="Rime Ice dictionaries and input method configuration"
+SLOT="ridgeni"
 
 AP="${P/-p/}"
 APN="${PN/-p/}"
