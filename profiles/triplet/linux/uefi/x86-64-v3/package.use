@@ -1,5 +1,3 @@
-net-misc/openssh:ridgeni server
-
 # https://wiki.gentoo.org/wiki/Unified_kernel_image
 # https://wiki.gentoo.org/wiki/Handbook:AMD64/Installation/Kernel
 sys-apps/systemd boot ukify

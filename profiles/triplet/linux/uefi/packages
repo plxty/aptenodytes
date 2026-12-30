@@ -7,5 +7,5 @@
 
 # administrator
 *sys-apps/systemd:0
-*app-admin/sudo:ridgeni
-*net-misc/openssh:ridgeni
+*app-admin/sudo:0
+*net-misc/openssh:0

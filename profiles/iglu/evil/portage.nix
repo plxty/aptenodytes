@@ -1,6 +1,4 @@
 {
-  # sys-apps/portage:ridgeni still installs these during bootstrap. Keep the
-  # declaration available for evaluation without giving the files two owners.
   portage.repos = {
     "gentoo.conf" = {
       DEFAULT = {

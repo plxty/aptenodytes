@@ -41,8 +41,8 @@ in
       additionalUpstreamSystemUnits = option (types.listOf systemd.lib.unitNameType) [ ];
       enabledUnits = mkOption {
         type = types.listOf systemd.lib.unitNameType;
-        readOnly = true;
-        internal = true;
+        description = "Units to enable at switch time, including unmodified Gentoo services.";
+        apply = names: lib.unique (lib.filter (name: units.${name}.enable or true) names);
       };
       disabledUnits = mkOption {
         type = types.listOf systemd.lib.unitNameType;

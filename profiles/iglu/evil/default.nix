@@ -7,6 +7,8 @@
     ./nftables.nix
     ./portage.nix
     ./pppd.nix
+    ./sshd.nix
+    ./sudo.nix
     ./sysctl.nix
   ];
 

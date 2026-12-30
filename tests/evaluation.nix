@@ -106,6 +106,6 @@ in
     systemd.services.pppd-ppp-wan.overrideStrategy = "asDropin";
   } ]).artifact.drvPath);
   unsupportedModulesFail = !(succeeds (system [{
-    services.openssh.enable = true;
+    services.nginx.enable = true;
   }]).artifact.drvPath);
 }

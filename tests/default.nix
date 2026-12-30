@@ -2,18 +2,16 @@
 let
   inherit (evil) lib pkgs;
   inherit (evil.config.system.build) etc toplevel;
-  withPortage = evil.extendModules {
-    modules = [ { portage.enable = true; } ];
-  };
   withoutSwitch = evil.extendModules {
     modules = [ { system.switch.enable = false; } ];
   };
 
   # Test components independently as well as in the complete host.
-  names = [ "boot" "dnsmasq" "mihomo" "networkd" "nftables" "pppd" "sysctl" ];
+  names = [ "boot" "dnsmasq" "mihomo" "networkd" "nftables" "pppd" "sshd" "sudo" "sysctl" ];
   components = lib.genAttrs names (name: {
     imports = [ ../profiles/iglu/evil ];
-    disabledModules = map (other: ../profiles/iglu/evil + "/${other}.nix") (lib.remove name names);
+    disabledModules = map (other: ../profiles/iglu/evil + "/${other}.nix")
+      (lib.remove name (names ++ [ "portage" ]));
   });
   compare = name: target: tree: pkgs.runCommand "aptenodytes-${name}-check" { } ''
     /usr/bin/python3 -B ${./.}/integration.py \
@@ -27,10 +25,9 @@ in
 lib.mapAttrs' checkComponent components // {
   evil = compare "evil" "*" etc;
   evil-portage = pkgs.runCommand "aptenodytes-evil-portage-check" { } ''
-    test ! -e ${etc}/etc/portage
     source ${../profiles/triplet/linux/uefi/x86-64-v3/make.defaults}
     /usr/bin/python3 -B ${./portage-config.py} \
-      ${withPortage.config.system.build.etc}/etc/portage ${../sys-apps/portage/files} "$GENTOO_BINHOST"
+      ${etc}/etc/portage ${../profiles/triplet/portage} "$GENTOO_BINHOST"
     mkdir "$out"
   '';
   evil-toplevel = pkgs.runCommand "aptenodytes-evil-toplevel-check" { } ''

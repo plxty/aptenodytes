@@ -33,7 +33,11 @@ let
 in
 {
   options.portage = {
-    enable = lib.mkEnableOption "installing the declared /etc/portage files";
+    enable = mkOption {
+      type = types.bool;
+      default = true;
+      description = "Whether to install the declared /etc/portage files.";
+    };
     repos = repositoryFiles "repos.conf";
     binrepos = repositoryFiles "binrepos.conf";
     makeConf = mkOption {

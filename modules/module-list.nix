@@ -24,6 +24,9 @@ map nixos [
   "services/networking/mihomo"
 ] ++ map interface [
   "config/sysctl"
+  "programs/ssh" # services.openssh.knownHosts aliases programs.ssh.knownHosts
+  "security/sudo"
+  "services/networking/ssh/sshd"
   "system/boot/kernel"
   "system/boot/loader/efi"
   "system/boot/loader/systemd-boot/systemd-boot"
@@ -32,7 +35,9 @@ map nixos [
 ] ++ [
   ./system-base.nix
   ./config/portage.nix
+  ./security/sudo.nix
   ./services/networking/mihomo.nix
+  ./services/networking/ssh/sshd.nix
   { _module.args.kernelConfigModule = nixos "system/boot/kernel_config"; }
   ./system/boot/kernel.nix
   ./system/boot/loader/systemd-boot.nix

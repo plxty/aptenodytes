@@ -1,6 +1,7 @@
 """Install a built configuration without starting or reloading services."""
 
 import argparse
+import configparser
 import json
 import os
 import re
@@ -54,7 +55,22 @@ def entries(store, manifest):
         yield name, target, None
 
 
-def status(path, value, mode):
+def same_repositories(current, proposed):
+    # The old Portage templates and lib.generators.toINI order their sections
+    # and keys differently. Do not block bootstrap on a formatting-only change.
+    def parse(data):
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.optionxform = str
+        parser.read_string(data.decode())
+        return parser
+
+    try:
+        return parse(current) == parse(proposed)
+    except (configparser.Error, UnicodeDecodeError):
+        return False
+
+
+def status(path, value, mode, *, repository=False):
     try:
         info = path.lstat()
     except FileNotFoundError:
@@ -63,9 +79,12 @@ def status(path, value, mode):
         if mode is None and os.readlink(path) == value:
             return "keep"
     elif stat.S_ISREG(info.st_mode):
-        if mode is not None and info.st_size == len(value):
+        if mode is not None and (repository or info.st_size == len(value)):
             try:
-                if path.read_bytes() == value:
+                current = path.read_bytes()
+                if current == value or (
+                    repository and same_repositories(current, value)
+                ):
                     return "keep" if mode == stat.S_IMODE(info.st_mode) else "mode"
             except PermissionError:
                 pass  # An unprivileged preview cannot establish equality.
@@ -171,7 +190,9 @@ def switch(generation, root, action):
     loader = manifest.get("boot", {}).get("systemdBoot")
     preview = action == "dry-activate"
     bootctl = bootctl_command(root, loader, preview) if loader else None
-    prepare = action == "prepare-boot"
+    prepare = {"prepare-boot": "etc/kernel/", "prepare-portage": "etc/portage/"}.get(
+        action
+    )
     changes = []
     installed = pending = 0
     for name, value, mode in entries(generation.parent, manifest):
@@ -189,7 +210,10 @@ def switch(generation, root, action):
                     continue  # The template cannot be compared until resolved.
             else:
                 value = kernel_cmdline(root, value)
-        change = status(path, value, mode)
+        repository = name.startswith(
+            ("etc/portage/repos.conf/", "etc/portage/binrepos.conf/")
+        )
+        change = status(path, value, mode, repository=repository)
         if on_esp and change == "mode":
             change = "keep"  # FAT modes are fixed by the mount options.
         detail = (
@@ -199,9 +223,8 @@ def switch(generation, root, action):
             update, change = config_update(path, value, mode)
             name = str(update.relative_to(root))
             detail += f" as /{name}"
-        # Validate every destination before the burn, but only publish inputs
-        # needed by kernel-build.eclass and kernel-install before emerge.
-        if prepare and not name.startswith("etc/kernel/"):
+        # Validate all destinations but publish only this bootstrap phase.
+        if prepare and not name.startswith(prepare):
             continue
         if change == "create":
             installed += 1
@@ -257,7 +280,7 @@ def switch(generation, root, action):
         print("Rebuild sys-kernel/gentoo-kernel to apply changes to existing UKIs.")
     if prepare:
         if pending:
-            raise ValueError("resolve pending kernel inputs before building a UKI")
+            raise ValueError(f"resolve pending /{prepare} updates before emerge")
         return
     if bootctl:
         install_bootloader(bootctl)
@@ -269,8 +292,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "action",
-        choices=("switch", "dry-activate", "check", "prepare-boot"),
-        help="install, preview, check, or stage kernel inputs before emerge",
+        choices=("switch", "dry-activate", "check", "prepare-boot", "prepare-portage"),
+        help="install, preview, check, or stage kernel and Portage inputs before emerge",
     )
     parser.add_argument(
         "--root", type=Path, default=Path("/"), help="Gentoo root (default: /)"

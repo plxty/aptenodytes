@@ -4,10 +4,6 @@ GENTOO_MIRRORS="https://mirrors.nju.edu.cn/gentoo"
 # @see https://wiki.gentoo.org/wiki/CONFIG_PROTECT_MASK, managed by -p :)
 CONFIG_PROTECT_MASK="
 	${CONFIG_PROTECT_MASK}
-	/etc/portage/binrepos.conf/gentoo.conf
-	/etc/portage/repos.conf/gentoo.conf
-	/etc/portage/repos.conf/gentoo_prefix.conf
-	/etc/portage/repos.conf/aptenodytes.conf
 	/etc/fstab
 	/etc/resolv.conf
 "

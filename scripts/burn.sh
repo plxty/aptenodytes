@@ -30,7 +30,7 @@ while (( $# )); do
 		cat <<EOF
 Usage: $0 [options] [IGLU_ID] [EPREFIX] [-- command ...]
   --yes          skip emerge confirmation
-  --switch       stage kernel inputs, burn, then install the system configuration
+  --switch       stage kernel and Portage inputs, burn, then install configuration
   --switch-only  install without a burn; does not rebuild existing UKIs
   --dry-run      build and preview the switch; no burn or target changes
 Defaults: IGLU_ID=$IGLU_ID EPREFIX=$EPREFIX.
@@ -141,7 +141,7 @@ if "$SWITCH"; then
 	# Validate before the burn and stage only what a kernel build consumes.
 	"${SWITCH_CMD[@]}" prepare-boot
 elif [[ -f ../profiles/iglu/$IGLU_ID/default.nix ]]; then
-	echo "!!! Portage alone does not install $IGLU_ID boot or network configuration. Use --switch or run --switch-only before building a UKI." >&2
+	echo "!!! Portage alone does not install $IGLU_ID boot, sudo or service configuration. Use --switch or run --switch-only before building a UKI." >&2
 fi
 
 # for many users:
@@ -169,37 +169,58 @@ erun() {
 	fi
 }
 
-# unify with prefix:
-if guse prefix-guest; then
-	REPOS_GENTOO="gentoo_prefix"
-else
-	REPOS_GENTOO="gentoo"
-fi
+# Prefix and plain burns have no Nix generation. Seed missing files only;
+# native chroots must never embed their mount point in Portage paths.
+seed_portage() (
+	local dest="${EPREFIX}/etc/portage/$1" prefix='' contents
+	[[ ! -e $dest && ! -L $dest ]] || return 0
+	if guse prefix; then prefix=$EPREFIX; fi
+	contents=$(<"../profiles/triplet/portage/$2")
+	contents=${contents//"\${EPREFIX}"/"$prefix"}
+	contents=${contents//"\${GENTOO_BINHOST}"/"${3:-}"}
+	mkdir -p "${dest%/*}"
+	set -C
+	printf '%s\n' "$contents" >"$dest"
+)
+
+# Seed a fresh tree before selecting Git sync: emerge-webrsync refuses Git.
+REPOS_GENTOO=gentoo
+if guse prefix-guest; then REPOS_GENTOO=gentoo_prefix; fi
+PORTAGE_DIR="${EPREFIX}/etc/portage"
 if [[ ! -e "${EPREFIX}/var/db/repos/${REPOS_GENTOO}/sys-apps/portage/Manifest" ]]; then
 	echo ">>> Initializing repositories..."
-	erun emerge-webrsync -q
-fi
-
-if [[ ! -e "${EPREFIX}/etc/portage/repos.conf/aptenodytes.conf" ]]; then
-	echo ">>> Making temporary repos.conf..."
-	mkdir -p "${EPREFIX}/etc/portage/repos.conf"
-	{
-		echo "[aptenodytes]"
-		if guse prefix; then
-			echo "location = ${EPREFIX}/var/db/repos/aptenodytes"
-		else
-			echo "location = /var/db/repos/aptenodytes"
-		fi
-	} >"${EPREFIX}/etc/portage/repos.conf/aptenodytes.conf"
+	if [[ -f $PORTAGE_DIR/repos.conf/$REPOS_GENTOO.conf ]] &&
+		grep -Eq '^[[:space:]]*sync-type[[:space:]]*=[[:space:]]*git[[:space:]]*$' "$PORTAGE_DIR/repos.conf/$REPOS_GENTOO.conf"; then
+		erun emaint sync -r "$REPOS_GENTOO"
+	else
+		erun emerge-webrsync -q
+	fi
 fi
 
 # make me the latest shiny cool boy, @see man 1 rsync
 mkdir -p "${EPREFIX}/var/db/repos/aptenodytes"
 rsync -aC --exclude ".*" --delete .. "${EPREFIX}/var/db/repos/aptenodytes"
 
+# Leave an existing make.conf file or Prefix bootstrap fragments intact.
+if [[ ! -e $PORTAGE_DIR/make.conf && ! -L $PORTAGE_DIR/make.conf ]]; then
+	mkdir -p "$PORTAGE_DIR/make.conf"
+fi
+if "$SWITCH"; then
+	"${SWITCH_CMD[@]}" prepare-portage
+else
+	seed_portage "repos.conf/$REPOS_GENTOO.conf" "$REPOS_GENTOO.conf"
+	seed_portage repos.conf/aptenodytes.conf aptenodytes.conf
+fi
+
 if [[ "$(readlink "${EPREFIX}/etc/portage/make.profile")" != *"aptenodytes/profiles/iglu/${IGLU_ID}" ]]; then
 	echo ">>> Selecting profile for ${IGLU_ID}..."
 	erun eselect profile set "aptenodytes:iglu/${IGLU_ID}"
+fi
+if ! "$SWITCH" && ! guse prefix; then
+	binhost=$(erun portageq envvar GENTOO_BINHOST)
+	if [[ -n $binhost ]]; then
+		seed_portage binrepos.conf/gentoo.conf gentoobinhost.conf "$binhost"
+	fi
 fi
 
 if guse prefix && [[ ! -e "${EPREFIX}/home" ]]; then

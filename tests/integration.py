@@ -170,11 +170,33 @@ def check_boot(artifact, standalone):
     print("PASS: Gentoo kernel command line, localmod fragment and UKI loader")
 
 
+def check_sudo(artifact, standalone):
+    fragment = "etc/sudoers.d/wheel"
+    assert "etc/sudoers" not in artifact.names
+    assert artifact.text(fragment) == "%wheel ALL=(ALL:ALL) ALL\n"
+    assert artifact.manifest["modes"][fragment] == "0440"
+    if standalone:
+        assert artifact.names == {fragment}
+        assert not artifact.enabled
+    print("PASS: only the Gentoo wheel rule, mode 0440")
+
+
+def check_sshd(artifact, standalone):
+    assert "sshd.service" in artifact.enabled
+    assert "sshd.service" in artifact.manifest["vendorUnits"]
+    assert not any(
+        path.startswith(("etc/ssh/", UNIT_DIR + "sshd")) for path in artifact.names
+    )
+    if standalone:
+        assert not artifact.names and artifact.enabled == {"sshd.service"}
+    print("PASS: OpenSSH uses the unmodified Gentoo sshd.service")
+
+
 def main():
     cli = parser(__doc__)
     cli.add_argument(
         "--target",
-        choices=["*", "boot", "pppd", "mihomo", "networkd", *CONFIGS],
+        choices=["*", "boot", "pppd", "mihomo", "networkd", "sshd", "sudo", *CONFIGS],
         default="*",
     )
     args = cli.parse_args()
@@ -182,6 +204,10 @@ def main():
     standalone = args.target != "*"
     if args.target in ("*", "boot"):
         check_boot(artifact, standalone)
+    if args.target in ("*", "sshd"):
+        check_sshd(artifact, standalone)
+    if args.target in ("*", "sudo"):
+        check_sudo(artifact, standalone)
     if args.target in ("*", "pppd"):
         check_pppd(artifact, standalone)
     if args.target in ("*", "mihomo"):

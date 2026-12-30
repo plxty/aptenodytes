@@ -1,4 +1,4 @@
-"""Compare the opt-in native repositories with the installed ebuild templates."""
+"""Compare the Nix host's repositories with the Nix-free bootstrap."""
 
 import configparser
 import sys

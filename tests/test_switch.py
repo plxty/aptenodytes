@@ -1,5 +1,6 @@
 """Exercise burn and the real installer with disposable stores and fake Portage."""
 
+import configparser
 import json
 import os
 import stat
@@ -58,6 +59,10 @@ class SwitchTests(unittest.TestCase):
                         echo update > "$TARGET/etc/._cfg0000_router.conf"
                         exit "$WORLD_EXIT"
                     fi ;;
+                portageq)
+                    test "$*" = "portageq envvar GENTOO_BINHOST"
+                    source ../profiles/triplet/linux/uefi/x86-64-v3/make.defaults
+                    echo "$GENTOO_BINHOST" ;;
                 passwd) echo "$3 P" ;;
             esac
             """,
@@ -393,11 +398,120 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual((etc / "._cfg0000_router.conf").read_text(), "update\n")
         self.assertEqual((etc / "._cfg0001_router.conf").read_text(), "from Nix\n")
 
+    def test_native_portage_staged_after_webrsync_before_eselect(self):
+        self.manifest["files"].update(
+            {
+                "etc/portage/repos.conf/aptenodytes.conf": "/nix/store/overlay",
+                "etc/portage/repos.conf/gentoo.conf": "/nix/store/gentoo",
+            }
+        )
+        self.build(self.root)
+        store = self.root / "nix/store"
+        (store / "overlay").write_text("[aptenodytes]\npriority = 3\n")
+        (store / "gentoo").write_text("[gentoo]\nsync-type = git\n")
+        self.stub(
+            "arch-chroot",
+            """
+            test "$1" = "$TARGET"
+            repos="$TARGET/etc/portage/repos.conf"
+            case "$2" in
+                emerge-webrsync) test ! -e "$repos/gentoo.conf" ;;
+                eselect|emerge)
+                    cmp "$repos/gentoo.conf" "$TARGET/nix/store/gentoo"
+                    cmp "$repos/aptenodytes.conf" "$TARGET/nix/store/overlay"
+                    test ! -e "$TARGET/etc/router.conf" ;;
+                passwd) echo "$4 P" ;;
+            esac
+            echo "$2" >> "$LOG"
+            """,
+        )
+        self.burn("--switch")
+        self.assertEqual(
+            self.log.read_text().splitlines()[:5],
+            ["nix", "emerge-webrsync", "rsync", "eselect", "emerge"],
+        )
+        self.assertFalse(list(self.root.rglob("._cfg*")))
+        repos = self.root / "etc/portage/repos.conf"
+        (repos / "gentoo.conf").write_text("[gentoo]\nsync-type = git\npriority = 1\n")
+        self.log.write_text("")
+        result = self.burn("--switch", success=False)
+        self.assertIn("dispatch-conf", result.stdout)
+        self.assertEqual(self.log.read_text().splitlines(), ["nix", "emaint", "rsync"])
+        self.assertEqual(
+            (repos / "._cfg0000_gentoo.conf").read_text(),
+            (store / "gentoo").read_text(),
+        )
+        self.assertIn("priority = 1", (repos / "gentoo.conf").read_text())
+
+    def test_portage_migration_keeps_equivalent_repository_files(self):
+        name = "etc/portage/repos.conf/gentoo.conf"
+        self.manifest["files"][name] = "/nix/store/gentoo"
+        self.build(self.root)
+        (self.root / "nix/store/gentoo").write_text(
+            "[gentoo]\npriority = -1000\nsync-type = git\n"
+        )
+        repo = self.root / name
+        repo.parent.mkdir(parents=True)
+        old = "# existing\n[gentoo]\nsync-type = git\npriority = -1000\n"
+        repo.write_text(old)
+        self.burn("--switch")
+        self.assertEqual(repo.read_text(), old)
+        self.assertFalse(list(repo.parent.glob("._cfg*")))
+
     def test_plain_burn_does_not_require_nix(self):
+        portage = self.root / "etc/portage"
+        portage.mkdir(parents=True)
+        (portage / "make.conf").write_text('USE="custom"\n')
         result = self.burn("--yes")
         self.assertIn("--switch-only", result.stderr)
         self.assertNotIn("nix", self.log.read_text())
         self.assertIn("emerge -uND @world", self.log.read_text())
+        self.assertEqual((portage / "make.conf").read_text(), 'USE="custom"\n')
+        gentoo = portage / "repos.conf/gentoo.conf"
+        self.assertIn("location = /var/db/repos/gentoo\n", gentoo.read_text())
+        self.assertIn("sync-type = git", gentoo.read_text())
+        binrepo = (portage / "binrepos.conf/gentoo.conf").read_text()
+        self.assertIn("/x86-64-v3\n", binrepo)
+        self.assertIn("location = /var/cache/binhost/gentoo\n", binrepo)
+        gentoo.write_text("# local\n")
+        self.burn("--yes")
+        self.assertEqual(gentoo.read_text(), "# local\n")
+
+    def check_prefix_portage(self, profile, repo, sync):
+        # Intercept the Prefix shell itself; never execute host Portage.
+        (self.root / "usr/bin").mkdir(parents=True)
+        (self.root / "home").mkdir()
+        self.stub("target/usr/bin/bash", 'echo "${@:5}" >> "$LOG"')
+        portage = self.root / "etc/portage"
+        (portage / "make.conf").mkdir(parents=True)
+        fragment = portage / "make.conf/0100_bootstrap_prefix_make.conf"
+        fragment.write_text("# bootstrap\n")
+        self.burn("--yes", profile=profile)
+        self.assertNotIn("nix", self.log.read_text())
+        self.assertIn("emerge -uND @world", self.log.read_text())
+        self.assertEqual(fragment.read_text(), "# bootstrap\n")
+        self.assertFalse((portage / "binrepos.conf").exists())
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.read(sorted((portage / "repos.conf").glob("*.conf")))
+        self.assertEqual(parser.defaults()["main-repo"], repo)
+        self.assertEqual(parser.defaults()["eclass-overrides"], "aptenodytes")
+        self.assertEqual(parser[repo]["sync-type"], sync)
+        if repo == "gentoo_prefix":
+            self.assertEqual(parser[repo]["aliases"], "gentoo")
+        self.assertEqual(
+            set(parser.sections()),
+            {repo, "guru", "gentoo-zh", "nix-guix", "aptenodytes"},
+        )
+        for name in parser.sections():
+            self.assertEqual(
+                parser[name]["location"], f"{self.root}/var/db/repos/{name}"
+            )
+
+    def test_linux_prefix_bootstrap(self):
+        self.check_prefix_portage("twenty", "gentoo", "git")
+
+    def test_macos_guest_bootstrap(self):
+        self.check_prefix_portage("subsys", "gentoo_prefix", "rsync")
 
     def test_prefix_switch_rejected_before_build(self):
         self.burn("--switch", profile="twenty", success=False)

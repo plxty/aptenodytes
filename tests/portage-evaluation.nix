@@ -1,11 +1,10 @@
 { lib, succeeds, system, ... }:
 let
-  enabled = portage: system [ { portage = portage // { enable = true; }; } ];
-  rejected = portage: !(succeeds (enabled portage).artifact.drvPath);
+  empty = system [ ];
+  rejected = portage: !(succeeds (system [{ inherit portage; }]).artifact.drvPath);
   fragments = system [
     {
       portage = {
-        enable = true;
         makeConf.FEATURES = "getbinpkg binpkg-request-signature";
         package.acceptKeywords."=dev-libs/libevent-2.2.2" = [ "**" ];
         package.use."sys-apps/busybox" = [ "static" ];
@@ -18,8 +17,15 @@ let
   text = file: fragments.config.environment.etc."portage/${file}/aptenodytes".text;
 in
 {
-  portageOptIn = (system [ ../profiles/iglu/evil/portage.nix ]).manifest.files == { };
-  portageEmpty = (enabled { }).manifest.files == { };
+  portageEnabledByDefault = empty.config.portage.enable;
+  portageDisabled = (system [ ../profiles/iglu/evil/portage.nix {
+    portage.enable = false;
+  } ]).manifest.files == { };
+  portageDisabledIsLazy = succeeds (system [{
+    portage.enable = false;
+    portage.repos = throw "disabled repositories should not be evaluated";
+  }]).artifact.drvPath;
+  portageEmpty = empty.manifest.files == { };
   portageFragments = text "make.conf" == "FEATURES='getbinpkg binpkg-request-signature'\n"
     && text "package.accept_keywords" == "=dev-libs/libevent-2.2.2 **\n"
     && text "package.use" == "sys-apps/busybox static -pam\n"
