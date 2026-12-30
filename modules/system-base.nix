@@ -2,7 +2,8 @@
 { config, lib, utils, ... }:
 let
   inherit (lib) mkOption types;
-  option = type: default: mkOption { inherit type default; };
+  # Replace NixOS-only defaults without overriding a host's mkDefault.
+  gentooDefault = lib.mkOverride 1400;
   systemd = utils.systemdUtils;
   units = config.systemd.units;
   aliases = lib.concatMap (unit: lib.optionals unit.enable unit.aliases) (lib.attrValues units);
@@ -32,13 +33,8 @@ let
 in
 {
   options = {
-    networking.hostName = option types.str "";
-    networking.domain = option (types.nullOr types.str) null;
     systemd = {
-      enableStrictShellChecks = option types.bool false;
-      globalEnvironment = option (types.attrsOf (types.nullOr types.str)) { };
-      defaultPath = option (types.listOf types.package) [ ];
-      additionalUpstreamSystemUnits = option (types.listOf systemd.lib.unitNameType) [ ];
+      units = mkOption { apply = lib.mapAttrs withInstall; };
       enabledUnits = mkOption {
         type = types.listOf systemd.lib.unitNameType;
         description = "Units to enable at switch time, including unmodified Gentoo services.";
@@ -49,13 +45,14 @@ in
         default = [ ];
         description = "Units to disable at switch time without masking them.";
       };
-      services = option systemd.types.services { };
-      sockets = option systemd.types.sockets { };
-      units = (option systemd.types.units { }) // { apply = lib.mapAttrs withInstall; };
     };
   };
 
   config = {
+    # Gentoo has no system.nixos.distroId and builds its own initrd.
+    networking.hostName = gentooDefault "";
+    boot.initrd.enable = gentooDefault false;
+
     assertions = [
       {
         assertion = let names = map (unit: unit.name)
@@ -79,9 +76,8 @@ in
         message = "Cannot both enable and disable the same systemd unit.";
       }
       {
-        assertion = builtins.all (service: service.startAt == [ ])
-          (builtins.attrValues config.systemd.services);
-        message = "systemd.services.*.startAt is unsupported: this stage does not generate timers.";
+        assertion = builtins.all systemd.lib.unitNameType.check config.systemd.additionalUpstreamSystemUnits;
+        message = "Native vendor units must have valid systemd unit names.";
       }
       {
         assertion = builtins.all (unit:

@@ -3,6 +3,24 @@ let
   networkd = system [ components.networkd ];
   router = system [ ../profiles/iglu/evil ];
   enabled = { systemd.network.enable = true; };
+  # These upstream interfaces have no Gentoo installer.
+  unused = {
+    users.users.demo = {
+      isNormalUser = true;
+      openssh.authorizedPrincipals = [ "operator" ];
+    };
+    boot.initrd = {
+      enable = true;
+      kernelModules = [ "af_packet" ];
+      network.enable = true;
+      systemd.services.demo.wantedBy = [ "initrd.target" ];
+    };
+    networking.nameservers = [ "192.0.2.1" ];
+    services.resolved.enable = true;
+    networking.iproute2 = { enable = true; rttablesExtraConfig = "100 test"; };
+  };
+  defaultWait = system [ enabled ];
+  waitCommand = result: result.config.systemd.services.systemd-networkd-wait-online.serviceConfig.ExecStart;
   masked = system [ enabled { systemd.network.wait-online.enable = false; } ];
   linkOnly = system [{
     systemd.network.links."30-test" = {
@@ -14,11 +32,16 @@ let
     environment.etc."systemd/network/99-extra.network".text = "[Match]\nName=extra\n";
   } ];
   replacement = pkgs.writeText "replacement-network" "[Match]\nName=replacement\n";
+  bridgeSource = pkgs.writeText "replacement-bridge" "[NetDev]\nName=br-lan\nKind=bridge\n";
+  linkSource = pkgs.writeText "replacement-link" "[Link]\nName=lan0\n";
   customTrigger = pkgs.writeText "custom-trigger" "changed";
   overridden = system [ components.networkd {
     environment.etc."systemd/network/50-lo.network".source = lib.mkForce replacement;
+    environment.etc."systemd/network/00-br-lan.netdev".source = lib.mkForce bridgeSource;
+    environment.etc."systemd/network/30-eth0.link".source = lib.mkForce linkSource;
     systemd.services.systemd-networkd.reloadTriggers = [ customTrigger ];
   } ];
+  inherit (overridden.manifest.services."systemd-networkd.service") reloadTriggers restartTriggers;
   namedTable = system [ enabled {
     systemd.network.config.routeTables.uplink = 100;
     systemd.network.networks."50-test" = {
@@ -32,6 +55,11 @@ in
 {
   networkdNativeSystemd = pkgs.systemd.isNative && toString pkgs.systemd == "/usr"
     && !(pkgs.systemd ? drvPath);
+  networkdWaitFollowsDHCPDefault = defaultWait.config.networking.useDHCP
+    && waitCommand defaultWait == [ "" ''/usr/lib/systemd/systemd-networkd-wait-online "--timeout=120" "--any"'' ];
+  networkdWaitPolicyIsHostLocal = !networkd.config.networking.useDHCP
+    && waitCommand networkd == [ "" ''/usr/lib/systemd/systemd-networkd-wait-online "--timeout=120"'' ]
+    && waitCommand (system [ enabled { networking.useDHCP = lib.mkDefault false; } ]) == waitCommand networkd;
   networkdHasElevenFiles = builtins.length (builtins.attrNames networkFiles) == 11;
   networkdRouteOrderPreserved = map (route: route.Destination)
     networkd.config.systemd.network.networks."50-lo".routes == [ "198.18.0.0/15" "0.0.0.0/0" ];
@@ -57,27 +85,24 @@ in
     && !(extraFile.manifest.files ? "usr/lib/systemd/network/99-extra.network");
   networkdSourceOverridePreserved = overridden.manifest.files."usr/lib/systemd/network/50-lo.network"
     == toString replacement;
-  networkdSourceOverrideReloads = builtins.elem (toString replacement)
-    overridden.manifest.services."systemd-networkd.service".reloadTriggers
-    && builtins.elem (toString customTrigger) overridden.manifest.services."systemd-networkd.service".reloadTriggers;
+  networkdSourceOverrideReloads = builtins.elem (toString replacement) reloadTriggers
+    && builtins.elem (toString customTrigger) reloadTriggers;
+  networkdBridgeOverrideReloads = builtins.elem (toString bridgeSource) reloadTriggers
+    && !(builtins.elem (toString bridgeSource) restartTriggers);
+  networkdLinkOverrideRestarts = builtins.elem (toString linkSource) restartTriggers
+    && !(builtins.elem (toString linkSource) reloadTriggers);
   networkdNamedTablesStayNative = lib.hasInfix "Table=uplink"
     namedTable.config.systemd.network.units."50-test.network".text
-    && !namedTable.config.networking.iproute2.enable;
+    && !(namedTable.manifest.files ? "etc/iproute2/rt_tables.d/nixos.conf");
   networkdVendorDropinAllowed = succeeds (system [ enabled {
     systemd.services.systemd-networkd.overrideStrategy = "asDropin";
   } ]).artifact.drvPath;
-  networkdInitrdRejected = !(succeeds (system [{
-    boot.initrd.enable = true;
-  }]).artifact.drvPath);
-  networkdInitrdNetworkRejected = !(succeeds (system [{
-    boot.initrd.systemd.network.enable = true;
-  }]).artifact.drvPath);
-  networkdResolverRejected = !(succeeds (system [ enabled {
-    services.resolved.enable = true;
-  } ]).artifact.drvPath);
-  networkdIPRoute2GenerationRejected = !(succeeds (system [ enabled {
-    systemd.network.config = { addRouteTablesToIPRoute2 = true; routeTables.uplink = 100; };
-  } ]).artifact.drvPath);
+  networkdUnusedOptionsStayNative = builtins.all (base:
+    let result = system [ base unused ];
+    in result.config.users.users.demo.openssh.authorizedPrincipals == [ "operator" ]
+      && result.config.services.resolved.settings.Resolve.DNS == [ "192.0.2.1" ]
+      && result.artifact.drvPath == (system [ base ]).artifact.drvPath
+  ) [ { } enabled ];
   networkdUnsafeFilenameRejected = !(succeeds (system [ enabled {
     systemd.network.networks."../escape".matchConfig.Name = "test0";
   } ]).artifact.drvPath);

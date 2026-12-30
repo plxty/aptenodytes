@@ -21,6 +21,8 @@ in
 
   networking.nftables = {
     enable = true;
+    # Gentoo loads the rules atomically; its native builder has no NixOS LKL checker.
+    checkRuleset = false;
     ruleset = ''
       table inet mss-clamping {
           chain forward {

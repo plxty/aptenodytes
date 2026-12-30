@@ -18,9 +18,14 @@ in
           description = "Native PPPoE interface; null leaves the peer configuration manual.";
         };
         credentialsFile = lib.mkOption {
-          type = lib.types.addCheck (lib.types.strMatching "/[^[:space:]]+")
-            (path: builtins.all (char: !(builtins.elem char [ "\\" "\"" "'" "#" ]))
-              (lib.stringToCharacters path));
+          # Reject the whole store directory, even for strings that don't
+          # look like a hashed store path. Never carry a derivation dependency.
+          type = lib.types.addCheck (lib.types.strMatching "/[^[:space:]]+") (path:
+            !builtins.hasContext path
+            && !lib.path.hasPrefix (/. + builtins.storeDir) (/. + path)
+            && builtins.all (char: !(builtins.elem char [ "\\" "\"" "'" "#" ]))
+              (lib.stringToCharacters path)
+          );
           default = "/etc/ppp/keys/${config.name}";
           description = ''
             External credentials path, written as one unquoted PPP token.

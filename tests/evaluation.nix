@@ -2,6 +2,11 @@
 let
   ppp = components.pppd;
   pppd = system [ ppp ];
+  scheduled = system [ ppp {
+    systemd.services.pppd-ppp-wan.startAt = "daily";
+    systemd.timers.demo.timerConfig.OnCalendar = "weekly";
+    systemd.packages = throw "Gentoo does not install units from Nix packages";
+  } ];
   manual = system [{
     services.pppd = {
       enable = true;
@@ -21,6 +26,10 @@ let
       upheldBy = [ "multi-user.target" ];
     };
   }];
+  environment = system [{
+    systemd.globalEnvironment.PREFIX = pkgs.systemd;
+    systemd.services.example.serviceConfig.ExecStart = "/usr/bin/true";
+  }];
   sourceFile = system [{
     environment.etc.provider.source = ./fixtures/provider;
     systemd.services.example = {
@@ -36,6 +45,27 @@ in
     && lib.getExe pkgs.iproute2 == "/usr/bin/ip";
   noNixPackageFallback = !(pkgs ? hello) && !(pkgs ? stdenv) && pkgs.libredirect.isNative;
   disabledByDefault = (system [ ]).manifest.files == { };
+  relativeDisabledModulesUseNixOS = !((system [{
+    disabledModules = [ "config/sysctl.nix" ];
+  }]).options.boot.kernel ? sysctl);
+  localAdaptersHaveSeparatePath = !((system [ ({ gentooModulesPath, ... }: {
+    disabledModules = [ (gentooModulesPath + "/config/portage.nix") ];
+  }) ]).options ? portage);
+  nativeGlobalEnvironment = lib.hasInfix "Environment=\"PREFIX=/usr\""
+    environment.config.systemd.units."example.service".text;
+  invalidVendorUnitRejected = !(succeeds (system [{
+    systemd.additionalUpstreamSystemUnits = [ "bad/name.service" ];
+  }]).artifact.drvPath);
+  timersAreInterfaceOnly = scheduled.config.systemd.timers.demo.timerConfig.OnCalendar == "weekly"
+    && scheduled.artifact.drvPath == pppd.artifact.drvPath;
+  forcedTextOverridesSource = (system [
+    { environment.etc.demo.text = lib.mkForce "forced"; }
+    { environment.etc.demo.source = "/usr/share/demo"; }
+  ]).config.environment.etc.demo.source.text == "forced";
+  conflictingTextAndSourceRejected = !(succeeds (system [
+    { environment.etc.demo.text = "conflict"; }
+    { environment.etc.demo.source = "/usr/share/demo"; }
+  ]).artifact.drvPath);
   pppInstanceNamePreserved = pppd.manifest.files ? "etc/systemd/system/pppd@ppp-wan.service";
   pppAutostart = pppd.manifest.systemd.enable == [ "pppd@ppp-wan.service" ];
   unitInstallMetadata = install.manifest.systemd.enable == [ "example.service" ]
@@ -61,7 +91,11 @@ in
       ++ sourceFile.manifest.services."example.service".reloadTriggers);
   invalidCredentialsRejected = builtins.all (path: !(succeeds (system [ ppp {
     services.pppd.peers.ppp-wan.credentialsFile = path;
-  } ]).artifact.drvPath)) [ "/keys/a\"b" "/keys/a'b" "/keys/a\\b" "/keys/a#b" "/keys/a b" ];
+  } ]).artifact.drvPath)) [
+    "/keys/a\"b" "/keys/a'b" "/keys/a\\b" "/keys/a#b" "/keys/a b"
+    "/nix/store/credentials" "${./fixtures/provider}"
+    (builtins.appendContext "/run/keys/ppp" (builtins.getContext "${./fixtures/provider}"))
+  ];
   nonNativePackageRejected = !(succeeds (system [ ppp {
     services.pppd.package = pkgs.writeTextDir "sbin/pppd" "not a native package";
   } ]).artifact.drvPath);
@@ -99,9 +133,6 @@ in
   invalidUnitNameRejected = !(succeeds (system [{
     systemd.units."bad/name.service".text = "";
   }]).artifact.drvPath);
-  timersRejected = !(succeeds (system [ ppp {
-    systemd.services.pppd-ppp-wan.startAt = "daily";
-  } ]).artifact.drvPath);
   dropinsRejected = !(succeeds (system [ ppp {
     systemd.services.pppd-ppp-wan.overrideStrategy = "asDropin";
   } ]).artifact.drvPath);

@@ -1,16 +1,11 @@
 { config, lib, router, ... }:
 let
+  cfg = config.services.dnsmasq;
   inherit (config.networking) hostName domain;
   inherit (router) lan gateway wan dhcpRange proxy;
 in
 {
-  systemd.disabledUnits = lib.mkIf config.services.dnsmasq.enable [ "systemd-resolved.service" ];
-  environment.etc."resolv.conf".text = ''
-    # Local dnsmasq resolver
-    nameserver 127.0.0.1
-    options edns0 trust-ad
-    search ${domain}
-  '';
+  systemd.disabledUnits = lib.mkIf (cfg.enable && cfg.resolveLocalQueries) [ "systemd-resolved.service" ];
 
   services.dnsmasq = {
     enable = true;

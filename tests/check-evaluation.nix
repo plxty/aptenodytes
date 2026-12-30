@@ -4,9 +4,9 @@ let
   test = path: import path {
     inherit lib pkgs components;
     system = modules:
-      let inherit (api.gentooSystem { inherit pkgs modules; }) config;
+      let inherit (api.gentooSystem { inherit pkgs modules; }) config options;
       in {
-        inherit config;
+        inherit config options;
         manifest = config.system.configurationManifest;
         artifact = config.system.build.toplevel;
       };

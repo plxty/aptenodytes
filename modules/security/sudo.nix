@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, options, pkgs, ... }:
 let
   cfg = config.security.sudo;
   principal = id: if builtins.isInt id then "#${toString id}" else id;
@@ -15,9 +15,15 @@ in
 {
   # Gentoo supplies sudoers, PAM and the executable. Keep the existing
   # dot-free fragment name so a migration cannot grant wheel access twice.
-  config = {
-    security.sudo.enable = lib.mkDefault false;
-    environment.etc."sudoers.d/wheel" = lib.mkIf (cfg.enable && lines != [ ]) {
+  config = lib.mkIf cfg.enable {
+    # Reject explicit policy for the main file, implicit grants or wrappers.
+    # Don't inspect package defaults: Gentoo provides the executable.
+    assertions = map (name: {
+      assertion = options.security.sudo.${name}.highestPrio >= (lib.mkOptionDefault null).priority;
+      message = "security.sudo.${name} is unsupported on Gentoo; only extraRules are installed.";
+    }) [ "configFile" "extraConfig" "defaultOptions" "wheelNeedsPassword" "execWheelOnly" ];
+
+    environment.etc."sudoers.d/wheel" = lib.mkIf (lines != [ ]) {
       mode = "0440";
       source = pkgs.writeTextFile {
         name = "sudoers-wheel";

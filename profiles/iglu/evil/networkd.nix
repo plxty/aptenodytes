@@ -19,6 +19,8 @@ let
     });
 in
 {
+  # Wait for all required links. DHCPv6 on the WAN is configured explicitly.
+  networking.useDHCP = false;
   systemd.network = {
     enable = true;
     links = builtins.listToAttrs (lib.imap0 link macs);

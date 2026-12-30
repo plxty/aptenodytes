@@ -84,6 +84,12 @@ class SwitchTests(unittest.TestCase):
         (store / "config").write_text("from Nix\n")
         (store / "rules").write_text("rules\n")
 
+    def next_generation(self):
+        store = self.root / "nix/store"
+        generation = store / "gentoo-system-evil"
+        generation.rename(store / f"previous-{len(list(store.iterdir()))}")
+        self.build(self.root)
+
     def burn(self, *flags, profile="evil", world_exit=0, success=True):
         result = subprocess.run(
             [REPO / "scripts/burn.sh", *flags, profile, "target"],
@@ -138,10 +144,11 @@ class SwitchTests(unittest.TestCase):
             test "$3" = --install-source=image
             test "$4" = --variables=no
             test -f "$TARGET/efi/loader/loader.conf"
-            echo "bootctl $5" >> "$LOG"
-            case "$5" in
+            echo "bootctl ${!#}" >> "$LOG"
+            case "${!#}" in
                 is-installed) test -e "$TARGET/efi/installed" ;;
                 install) touch "$TARGET/efi/installed" ;;
+                update) test "$5" = --graceful; test -e "$TARGET/efi/installed" ;;
                 *) exit 2 ;;
             esac
             """,
@@ -176,6 +183,7 @@ class SwitchTests(unittest.TestCase):
         self.assertIn("Installed 0 changes", repeat.stdout)
         self.assertNotIn("Mode differs", repeat.stderr)
         self.assertEqual(self.log.read_text().count("bootctl install"), 1)
+        self.assertEqual(self.log.read_text().count("bootctl update"), 1)
         loader.write_text("timeout 10\n")
         self.burn("--switch-only")
         self.assertEqual(loader.read_text(), "timeout 10\n")
@@ -242,6 +250,162 @@ class SwitchTests(unittest.TestCase):
         self.assertIn("Installed 0 changes", self.burn("--switch-only").stdout)
         self.assertEqual(self.log.read_text(), "nix\nnix\n")
 
+    def test_switch_reconciles_only_unchanged_installed_paths(self):
+        self.manifest["files"].update(
+            {
+                "etc/sudoers.d/wheel": "/nix/store/rules",
+                "etc/preexisting": "/nix/store/config",
+                "usr/lib/systemd/network/50-old.network": "/nix/store/config",
+            }
+        )
+        self.build(self.root)
+        etc = self.root / "etc"
+        etc.mkdir()
+        (etc / "preexisting").write_text("from Nix\n")
+        (etc / "native").symlink_to(self.manifest["links"]["etc/native"])
+        self.burn("--switch-only")
+        (etc / "router.conf").write_text("admin\n")
+        (etc / "router.rules").chmod(0o600)
+        (etc / "relative").unlink()
+        (etc / "relative").symlink_to("elsewhere")
+        self.manifest["files"] = {}
+        self.manifest["links"] = {}
+        self.next_generation()
+        self.build(self.work / "cache/aptenodytes/nix")
+        before = (self.root / "var/lib/aptenodytes/installed.json").read_bytes()
+        self.assertIn("remove /etc/sudoers.d/wheel", self.burn("--dry-run").stdout)
+        self.assertTrue((etc / "sudoers.d/wheel").exists())
+        self.assertEqual(
+            (self.root / "var/lib/aptenodytes/installed.json").read_bytes(), before
+        )
+        result = self.burn("--switch-only")
+        self.assertIn("Preserving modified obsolete", result.stderr)
+        self.assertFalse((etc / "sudoers.d/wheel").exists())
+        self.assertFalse(
+            (self.root / "usr/lib/systemd/network/50-old.network").exists()
+        )
+        self.assertFalse((etc / "systemd/system/disabled.service").is_symlink())
+        self.assertEqual((etc / "preexisting").read_text(), "from Nix\n")
+        self.assertTrue((etc / "native").is_symlink())
+        self.assertEqual((etc / "router.conf").read_text(), "admin\n")
+        self.assertEqual(stat.S_IMODE((etc / "router.rules").stat().st_mode), 0o600)
+        self.assertEqual(os.readlink(etc / "relative"), "elsewhere")
+        # A subsequent vendor update must not reactivate an old claim.
+        (etc / "router.conf").write_text("from Nix\n")
+        self.burn("--switch-only")
+        self.assertEqual((etc / "router.conf").read_text(), "from Nix\n")
+
+    def test_unreadable_state_is_preview_only(self):
+        self.build(self.root)
+        self.build(self.work / "cache/aptenodytes/nix")
+        self.burn("--switch-only")
+        state = self.root / "var/lib/aptenodytes/installed.json"
+        state.chmod(0)
+        if os.access(state, os.R_OK):
+            self.skipTest("running with permission to read mode 000 files")
+        self.assertIn("preview omits ownership", self.burn("--dry-run").stderr)
+        self.burn("--switch-only", success=False)
+
+    def test_replace_owned_files_and_retire_only_our_pending_updates(self):
+        self.build(self.root)
+        self.burn("--switch-only")
+        etc = self.root / "etc"
+        (etc / "router.rules").chmod(0o600)
+        (etc / "router.rules").write_text("edited\n")
+        (etc / "._cfg0000_router.rules").write_text("from Portage\n")
+        self.manifest["files"]["etc/router.conf"] = "/nix/store/rules"
+        self.manifest["links"]["etc/native"] = "new-target"
+        self.next_generation()
+        self.burn("--switch-only")
+        self.assertEqual((etc / "router.conf").read_text(), "rules\n")
+        self.assertEqual(os.readlink(etc / "native"), "new-target")
+        self.assertTrue((etc / "._cfg0001_router.rules").exists())
+        del self.manifest["files"]["etc/router.rules"]
+        self.next_generation()
+        self.burn("--switch-only")
+        self.assertEqual((etc / "router.rules").read_text(), "edited\n")
+        self.assertEqual((etc / "._cfg0000_router.rules").read_text(), "from Portage\n")
+        self.assertFalse((etc / "._cfg0001_router.rules").exists())
+
+    def test_prepare_removes_only_obsolete_phase_inputs_even_after_failed_burn(self):
+        self.boot_profile()
+        self.manifest["files"]["etc/portage/package.use/example"] = "/nix/store/config"
+        self.next_generation()
+        self.burn("--switch-only")
+        del self.manifest["files"]["etc/kernel/config.d/0000-local.config"]
+        del self.manifest["files"]["etc/portage/package.use/example"]
+        del self.manifest["files"]["etc/router.rules"]
+        self.next_generation()
+        kernel = self.root / "etc/kernel/config.d/0000-local.config"
+        kernel.write_text("edited\n")
+        result = self.burn("--switch", success=False)
+        self.assertIn("before emerge", result.stderr)
+        self.assertEqual(kernel.read_text(), "edited\n")
+        self.assertTrue((self.root / "etc/portage/package.use/example").exists())
+        kernel.write_text("CONFIG_EFI_ZBOOT=y\n")
+        self.burn("--switch", world_exit=1, success=False)
+        self.assertFalse(kernel.exists())
+        self.assertFalse((self.root / "etc/portage/package.use/example").exists())
+        self.assertTrue((self.root / "etc/router.rules").exists())
+
+    def test_enablement_tracks_changes_but_preserves_unmanaged_links(self):
+        vendor = self.root / "usr/lib/systemd/system"
+        vendor.mkdir(parents=True)
+        unit = "[Service]\nExecStart=/usr/bin/true\n[Install]\nWantedBy=one.target\n"
+        (vendor / "sshd.service").write_text(unit + "Alias=ssh.service\n")
+        system = self.root / "etc/systemd/system"
+        administrator = system / "extra.target.wants/sshd.service"
+        administrator.parent.mkdir(parents=True)
+        administrator.symlink_to("/usr/lib/systemd/system/sshd.service")
+        self.manifest["files"]["etc/systemd/system/local.service"] = "/nix/store/unit"
+        self.manifest["systemd"] = {"enable": ["sshd.service", "local.service"]}
+        self.build(self.root)
+        (self.root / "nix/store/unit").write_text(unit)
+        self.burn("--switch-only")
+        self.assertTrue((system / "ssh.service").is_symlink())
+        self.assertTrue((system / "one.target.wants/local.service").is_symlink())
+        self.manifest["systemd"] = {"enable": ["local.service"]}
+        self.manifest["files"]["etc/systemd/system/ssh.service"] = "/dev/null"
+        self.manifest["files"]["etc/systemd/system/local.service"] = (
+            "/nix/store/updated"
+        )
+        self.next_generation()
+        (self.root / "nix/store/updated").write_text(
+            unit.replace("one.target", "two.target")
+        )
+        self.burn("--switch-only")
+        self.assertFalse((system / "one.target.wants/local.service").is_symlink())
+        self.assertTrue((system / "two.target.wants/local.service").is_symlink())
+        self.assertFalse((system / "one.target.wants/sshd.service").is_symlink())
+        self.assertEqual(os.readlink(system / "ssh.service"), "/dev/null")
+        self.assertFalse(list(system.glob("._cfg*")))
+        self.assertTrue(administrator.is_symlink())
+        self.manifest["systemd"] = {}
+        del self.manifest["files"]["etc/systemd/system/ssh.service"]
+        self.manifest["files"]["etc/systemd/system/local.service"] = "/dev/null"
+        self.next_generation()
+        self.burn("--switch-only")
+        self.assertEqual(os.readlink(system / "local.service"), "/dev/null")
+        self.assertFalse((system / "ssh.service").is_symlink())
+        self.assertFalse((system / "two.target.wants/local.service").is_symlink())
+        self.assertTrue(administrator.is_symlink())
+
+    def test_conflicting_unit_defers_systemctl_until_dispatch_conf(self):
+        self.stub("systemctl", 'echo systemctl >> "$LOG"')
+        name = "etc/systemd/system/example.service.d/overrides.conf"
+        self.manifest["files"][name] = "/nix/store/config"
+        self.manifest["systemd"] = {"enable": ["example.service"]}
+        self.build(self.root)
+        path = self.root / name
+        path.parent.mkdir(parents=True)
+        path.write_text("[Install]\nWantedBy=old.target\n")
+        result = self.burn("--switch-only")
+        self.assertIn("Deferring systemd", result.stdout)
+        self.assertNotIn("systemctl", self.log.read_text())
+        path.with_name("._cfg0000_overrides.conf").replace(path)
+        self.burn("--switch-only")
+        self.assertIn("systemctl", self.log.read_text())
+
     def test_systemctl_installs_vendor_and_local_units_offline(self):
         unit = "[Service]\nExecStart=/usr/bin/true\n[Install]\nWantedBy=multi-user.target\n"
         vendor = self.root / "usr/lib/systemd/system"
@@ -269,6 +433,46 @@ class SwitchTests(unittest.TestCase):
             self.assertTrue((wants / "local@sample.service").is_symlink())
             self.assertTrue((wants / "example.service").is_symlink())
             self.assertTrue((system / "alias.service").is_symlink())
+
+    def test_partial_enablement_rolls_back_and_retry_uses_installed_state(self):
+        self.stub(
+            "systemctl",
+            'ln -s /usr/lib/systemd/system/old.service "$TARGET/etc/systemd/system/old.service"',
+        )
+        self.manifest["systemd"] = {"enable": ["old.service"]}
+        self.build(self.root)
+        self.burn("--switch-only")
+        system = self.root / "etc/systemd/system"
+        old = system / "old.service"
+        local = system / "local.service"
+        local.symlink_to("/usr/lib/systemd/system/local.service")
+        self.manifest["systemd"] = {"enable": ["new.service"]}
+        self.manifest["files"]["etc/added"] = "/nix/store/config"
+        self.next_generation()
+        for status in (1, 0):
+            self.stub(
+                "systemctl",
+                f"""
+                cd "$TARGET/etc/systemd/system"
+                ln -s /usr/lib/systemd/system/new.service new.service
+                ln -sfn new.service local.service
+                exit {status}
+            """,
+            )
+            self.burn("--switch-only", success=False)
+            self.assertFalse((system / "new.service").is_symlink())
+            self.assertEqual(os.readlink(old), "/usr/lib/systemd/system/old.service")
+            self.assertEqual(
+                os.readlink(local), "/usr/lib/systemd/system/local.service"
+            )
+            self.assertTrue((self.root / "etc/added").exists())
+        self.manifest["systemd"] = {}
+        del self.manifest["files"]["etc/added"]
+        self.next_generation()
+        self.burn("--switch-only")
+        self.assertFalse(old.is_symlink())
+        self.assertFalse((self.root / "etc/added").exists())
+        self.assertTrue(local.is_symlink())
 
     def test_systemctl_failure_fails_switch_after_install(self):
         self.manifest["systemd"] = {"enable": ["example.service"]}
@@ -376,6 +580,21 @@ class SwitchTests(unittest.TestCase):
         self.burn("--switch", success=False)
         self.assertEqual(self.log.read_text(), "nix\n")
         self.assertFalse((self.work / "router.conf").exists())
+
+    def test_obsolete_parent_redirect_is_rejected_before_changes(self):
+        self.manifest["files"]["etc/retired/old"] = "/nix/store/config"
+        self.build(self.root)
+        self.burn("--switch-only")
+        original = self.root / "etc/retired"
+        moved = self.work / "moved"
+        original.rename(moved)
+        original.symlink_to(moved)
+        del self.manifest["files"]["etc/retired/old"]
+        self.manifest["files"]["etc/new"] = "/nix/store/config"
+        self.next_generation()
+        self.burn("--switch-only", success=False)
+        self.assertTrue((moved / "old").is_file())
+        self.assertFalse((self.root / "etc/new").exists())
 
     def test_failed_world_does_not_switch(self):
         self.manifest["systemd"] = {"enable": ["example.service"]}

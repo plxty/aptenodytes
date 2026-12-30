@@ -2,7 +2,7 @@
   description = "Gentoo system configurations for aptenodytes";
 
   # Only module sources and pure libraries are consumed, never the package set.
-  inputs.nixpkgs.url = "git+https://github.com/NixOS/nixpkgs?rev=33693d87d79fb2fa9c3c850e96f04b57f462af09";
+  inputs.nixpkgs.url = "git+https://github.com/NixOS/nixpkgs?rev=b15d11fcd5309679358f1572db25f4228d442cda";
 
   outputs = { nixpkgs, ... }:
     let

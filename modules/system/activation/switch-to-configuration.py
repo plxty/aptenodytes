@@ -2,6 +2,8 @@
 
 import argparse
 import configparser
+import fcntl
+import hashlib
 import json
 import os
 import re
@@ -28,6 +30,67 @@ def destination(root, name):
     if leaf in {"", ".", ".."}:
         raise ValueError(f"invalid destination: {name!r}")
     return directory(root, parent) / leaf
+
+
+LOADER = "efi/loader/loader.conf"
+UNITS = "etc/systemd/system/"
+STATE = "var/lib/aptenodytes/installed.json"
+
+
+def managed_path(root, name):
+    if not name.startswith(("etc/", "usr/lib/systemd/network/")) and not re.fullmatch(
+        r"efi/loader/(?:\._cfg[0-9]{4}_)?loader\.conf", name
+    ):
+        raise ValueError(f"unexpected profile destination: {name}")
+    return destination(root, name)
+
+
+def fingerprint(path):
+    # Compare against what we actually installed (including the resolved root
+    # PARTUUID), not what an old manifest proposed or Portage already provided.
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if stat.S_ISLNK(info.st_mode):
+        return ["link", os.readlink(path)]
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"unexpected directory or special file: {path}")
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    return ["file", digest, stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid]
+
+
+def load_state(path, preview):
+    empty = {"schema": 1, "files": {}, "links": {}}
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise ValueError(f"not a regular installation state: {path}")
+        state = json.loads(path.read_text())
+    except FileNotFoundError:
+        return empty
+    except PermissionError:
+        if not preview:
+            raise
+        print(
+            "Cannot read installation state; preview omits ownership-based changes.",
+            file=sys.stderr,
+        )
+        return empty
+    if state["schema"] != 1 or not all(
+        isinstance(state[k], dict) for k in ("files", "links")
+    ):
+        raise ValueError(f"invalid installation state: {path}")
+    return state
+
+
+def save_state(path, state):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / "installed.json"
+        staged.write_text(json.dumps(state, sort_keys=True) + "\n")
+        staged.chmod(0o600)
+        staged.replace(path)
 
 
 def store_path(store, logical):
@@ -163,6 +226,9 @@ def install_bootloader(command):
         subprocess.run([*command, "install"], check=True)
     else:
         probe.check_returncode()
+        # The ESP was checked above. An equal or newer binary (ESTALE) is
+        # a successful no-op, not a reason to fail every subsequent switch.
+        subprocess.run([*command, "--graceful", "update"], check=True)
 
 
 def systemd_commands(root, plan):
@@ -176,7 +242,117 @@ def systemd_commands(root, plan):
         ):
             raise ValueError(f"invalid systemd {verb} list")
         if units:
-            yield ["systemctl", f"--root={root}", "--no-reload", verb, "--", *units]
+            yield (
+                verb,
+                ["systemctl", f"--root={root}", "--no-reload", verb, "--", *units],
+            )
+
+
+def systemd_links(root):
+    # Include aliases, template instances and links added indirectly via Also=.
+    # Do not follow links out of the target or claim existing vendor/admin links.
+    units = directory(root, UNITS.rstrip("/"))
+    links = {}
+    if units.exists():
+        for path in units.iterdir():
+            if path.is_symlink():
+                links[UNITS + path.name] = os.readlink(path)
+            elif (
+                path.name.endswith((".wants", ".requires", ".upholds"))
+                and path.is_dir()
+            ):
+                for child in path.iterdir():
+                    if child.is_symlink():
+                        links[str(child.relative_to(root))] = os.readlink(child)
+    return links
+
+
+def restore_unit_links(root, before):
+    # A batch of enables can fail after creating some links, or systemctl can
+    # retarget an existing .wants link even without --force. Undo both cases.
+    after = systemd_links(root)
+    for name, target in after.items():
+        if before.get(name) != target:
+            path = destination(root, name)
+            if os.readlink(path) == target:
+                path.unlink()
+    for name, target in before.items():
+        if after.get(name) != target:
+            path = destination(root, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(target)
+
+
+def reconcile_units(root, commands, state, preview):
+    if not commands and not state["links"]:
+        return
+    before = systemd_links(root)
+    owned = {
+        name: target
+        for name, target in state["links"].items()
+        if name in before and before[name] == target
+    }
+    # Recompute [Install] from the target's actual units. `systemctl disable`
+    # would also delete links created by Portage or an administrator.
+    if preview:
+        for name in sorted(owned):
+            print(f"reconcile /{name}")
+        for _, command in commands:
+            print(*command)
+        return
+    try:
+        for name, target in owned.items():
+            path = destination(root, name)
+            if os.readlink(path) != target:
+                raise ValueError(f"unit link changed during activation: {path}")
+            path.unlink()
+        for verb, command in commands:
+            subprocess.run(command, check=True)
+            if verb == "enable":
+                enabled = systemd_links(root)
+                for name in before.keys() - owned.keys():
+                    if enabled.get(name) != before[name]:
+                        raise ValueError(
+                            f"systemctl would replace unmanaged link /{name}"
+                        )
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        restore_unit_links(root, before)
+        raise
+    state["links"] = {
+        name: target
+        for name, target in systemd_links(root).items()
+        if name not in before or name in owned
+    }
+
+
+def publish(root, name, value, mode, previous):
+    path = managed_path(root, name)
+    if value is None:
+        if fingerprint(path) != previous:
+            raise ValueError(f"file changed during activation: {path}")
+        path.unlink()
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if previous is None and name.startswith("efi/"):
+        # FAT has neither hard links nor POSIX permissions.
+        with path.open("xb") as output:
+            output.write(value)
+        return fingerprint(path)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / "new"
+        if mode is None:
+            staged.symlink_to(value)
+        else:
+            staged.write_bytes(value)
+            if not name.startswith("efi/"):
+                staged.chmod(mode)
+        if previous is not None:
+            if fingerprint(path) != previous:
+                raise ValueError(f"file changed during activation: {path}")
+            staged.replace(path)
+        else:
+            os.link(staged, path, follow_symlinks=False)
+    return fingerprint(path)
 
 
 def switch(generation, root, action):
@@ -193,16 +369,19 @@ def switch(generation, root, action):
     prepare = {"prepare-boot": "etc/kernel/", "prepare-portage": "etc/portage/"}.get(
         action
     )
+    state_path = destination(root, STATE)
+    state = load_state(state_path, preview)
+    files = state["files"]
+    desired = set()
     changes = []
-    installed = pending = 0
+    pending = 0
+    unit_conflict = False
     for name, value, mode in entries(generation.parent, manifest):
-        on_esp = name == "efi/loader/loader.conf"
-        if on_esp:
-            if not bootctl or mode is None:
-                raise ValueError("loader.conf requires systemd-boot and a file source")
-        elif not name.startswith(("etc/", "usr/lib/systemd/network/")):
-            raise ValueError(f"unexpected profile destination: {name}")
-        path = destination(root, name)
+        on_esp = name == LOADER
+        if name.startswith("efi/") and (not on_esp or not bootctl or mode is None):
+            raise ValueError("loader.conf requires systemd-boot and a file source")
+        path = managed_path(root, name)
+        desired.add(name)
         if name == "etc/kernel/cmdline" and mode is not None:
             if preview and b"@ROOT_PARTUUID@" in value:
                 print(f"Resolve root PARTUUID from {root} for /{name} at switch time")
@@ -219,31 +398,83 @@ def switch(generation, root, action):
         detail = (
             f"{mode:04o} /{name}" if mode is not None else f"link /{name} -> {value}"
         )
+        previous = files.get(name)
+        # A formerly enabled Alias= may become a real unit or a mask. Transfer
+        # it to file management only if it is still the link we created.
+        if name.startswith(UNITS) and name in state["links"] and not prepare:
+            alias = ["link", state["links"][name]]
+            if fingerprint(path) == alias:
+                previous = alias
+                if change == "keep":
+                    files[name] = alias
+                    del state["links"][name]
+        if (
+            change in ("conflict", "mode")
+            and previous
+            and fingerprint(path) == previous
+        ):
+            change = "replace"
         if change == "conflict":
             update, change = config_update(path, value, mode)
             name = str(update.relative_to(root))
+            desired.add(name)
             detail += f" as /{name}"
         # Validate all destinations but publish only this bootstrap phase.
         if prepare and not name.startswith(prepare):
             continue
-        if change == "create":
-            installed += 1
-        elif change in ("queue", "pending"):
+        if change in ("queue", "pending"):
             pending += 1
+            unit_conflict |= name.startswith(UNITS)
         elif change == "mode":
             # dispatch-conf discards updates whose contents are identical.
             print(f"Mode differs: review {detail} manually.", file=sys.stderr)
         print(f"{change} {detail}")
-        if change in ("create", "queue"):
-            changes.append((name, value, mode))
+        if change in ("create", "queue", "replace"):
+            changes.append(
+                (name, value, mode, previous if change == "replace" else None)
+            )
 
+    # Never infer ownership from the contents of /etc or an old GC root. In
+    # particular, identical pre-existing files and foreign ._cfg updates stay.
+    obsolete = files.keys() - desired
+    if prepare:
+        obsolete = {name for name in obsolete if name.startswith(prepare)}
+    for name in sorted(obsolete):
+        path = managed_path(root, name)
+        if (
+            name.startswith("efi/")
+            and not bootctl
+            and not preview
+            and mount_field(directory(root, "efi"), "FSTYPE") != "vfat"
+        ):
+            raise ValueError("expected a mounted FAT EFI system partition at /efi")
+        current = fingerprint(path)
+        if current is None:
+            del files[name]
+        elif current == files[name]:
+            print(f"remove /{name}")
+            changes.append((name, None, None, current))
+        else:
+            print(
+                f"Preserving modified obsolete /{name}; review manually.",
+                file=sys.stderr,
+            )
+            if prepare:
+                raise ValueError(f"resolve obsolete /{name} before emerge")
+            # Once relinquished, even a later identical vendor file is foreign.
+            del files[name]
+
+    if unit_conflict:
+        print("Deferring systemd enablement; run dispatch-conf and switch again.")
     if action in ("check", "dry-activate"):
         if bootctl:
-            print(*bootctl, "install (if absent)")
-        for command in commands:
-            print(*command)
+            print(*bootctl, "install (if absent) or update")
+        if not unit_conflict:
+            reconcile_units(root, commands, state, True)
         return
     if prepare and not changes and not pending:
+        if obsolete:
+            save_state(state_path, state)
         return
 
     # Keep each installed generation alive: copied units reference store helpers
@@ -254,38 +485,31 @@ def switch(generation, root, action):
     if not pin.is_symlink() or os.readlink(pin) != target:
         pin.symlink_to(target)
 
-    for name, value, mode in changes:
-        path = destination(root, name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # FAT has neither hard links nor POSIX permissions. Use exclusive
-        # creation on the ESP, including for dispatch-conf updates.
-        if name.startswith("efi/loader/"):
-            with path.open("xb") as output:
-                output.write(value)
-            continue
-        # Publish without overwriting a file or symlink created since preflight.
-        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
-            staged = Path(tmp) / "new"
-            if mode is None:
-                staged.symlink_to(value)
+    # Record completed work even if a later bootctl/systemctl step fails. A
+    # retry must distinguish our copies from pre-existing administrator files.
+    try:
+        for name, value, mode, previous in changes:
+            result = publish(root, name, value, mode, previous)
+            if result is None:
+                del files[name]
             else:
-                staged.write_bytes(value)
-                staged.chmod(mode)
-            os.link(staged, path, follow_symlinks=False)
-    print(f"Installed {installed} changes under {root}; services not reloaded.")
-    if pending:
-        print(f"Pending updates: {pending}. Run dispatch-conf on the target.")
-
-    if any(name.startswith("etc/kernel/") for name, _, _ in changes):
-        print("Rebuild sys-kernel/gentoo-kernel to apply changes to existing UKIs.")
-    if prepare:
+                files[name] = result
+                state["links"].pop(name, None)
+        print(f"Installed {len(changes)} changes under {root}; services not reloaded.")
         if pending:
-            raise ValueError(f"resolve pending /{prepare} updates before emerge")
-        return
-    if bootctl:
-        install_bootloader(bootctl)
-    for command in commands:
-        subprocess.run(command, check=True)
+            print(f"Pending updates: {pending}. Run dispatch-conf on the target.")
+        if any(name.startswith("etc/kernel/") for name, *_ in changes):
+            print("Rebuild sys-kernel/gentoo-kernel to apply changes to existing UKIs.")
+        if prepare:
+            if pending:
+                raise ValueError(f"resolve pending /{prepare} updates before emerge")
+            return
+        if bootctl:
+            install_bootloader(bootctl)
+        if not unit_conflict:
+            reconcile_units(root, commands, state, False)
+    finally:
+        save_state(state_path, state)
 
 
 def main():
@@ -304,7 +528,12 @@ def main():
         if not root.is_dir():
             raise ValueError(f"not a directory: {root}")
         generation = Path(__file__).resolve().parents[1]
-        switch(generation, root, args.action)
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            switch(generation, root, args.action)
+        finally:
+            os.close(fd)
     except (
         OSError,
         ValueError,

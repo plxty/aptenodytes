@@ -11,7 +11,7 @@ from networkd import check_networkd
 
 # Router configuration files and their native service drop-ins.
 CONFIGS = {
-    "sysctl": ("etc/sysctl.d/00-router.conf", "systemd-sysctl.service"),
+    "sysctl": ("etc/sysctl.d/90-router.conf", "systemd-sysctl.service"),
     "dnsmasq": ("etc/dnsmasq.conf", "dnsmasq.service"),
     "nftables": ("etc/nftables.rules.d/00-route.rules", "nftables-load.service"),
 }

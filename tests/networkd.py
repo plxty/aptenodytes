@@ -161,16 +161,16 @@ def check_networkd(artifact):
     global_config = "etc/systemd/networkd.conf"
     assert global_config in files
     # Upstream collects source paths in attribute-name order, then appends the
-    # global configuration to the non-reloadable (.link/.netdev) sources.
+    # global configuration to the non-reloadable .link sources.
     restart_sources = [
         files[NETWORK_DIR + name]
         for name in sorted(NETWORK_FILES)
-        if not name.endswith(".network")
+        if name.endswith(".link")
     ] + [files[global_config]]
     reload_sources = [
         files[NETWORK_DIR + name]
         for name in sorted(NETWORK_FILES)
-        if name.endswith(".network")
+        if name.endswith((".network", ".netdev"))
     ]
     service = manifest["services"]["systemd-networkd.service"]
     assert service["restartTriggers"] == restart_sources, service

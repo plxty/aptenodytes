@@ -12,5 +12,6 @@ import (nixpkgs + "/nixos/lib/eval-config.nix") {
   system = null;
   baseModules = import ../modules/module-list.nix { inherit lib nixpkgs; };
   extraModules = [ { _module.args.pkgs = pkgs; } ];
-  specialArgs = { inherit nixpkgs; modulesPath = toString ../modules; } // specialArgs;
+  # Leave modulesPath (including relative disabledModules) to the NixOS evaluator.
+  specialArgs = { inherit nixpkgs; gentooModulesPath = toString ../modules; } // specialArgs;
 }
